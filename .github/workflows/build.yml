@@ -119,6 +119,14 @@ jobs:
             build/OpenPitchbox-android-arm64.apk
             build/SHA256SUMS.txt
 
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenPitchbox-Android-APK
+          path: build/OpenPitchbox-android-arm64.apk
+          if-no-files-found: error
+          compression-level: 0
+
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
