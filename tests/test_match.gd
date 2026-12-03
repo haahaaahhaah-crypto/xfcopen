@@ -370,6 +370,22 @@ func test_human_chase_assists_a_near_loose_ball() -> void:
 	runner.check(p.vel.x > 0.0, "a nearby loose ball gently pulls the controlled player into a chase")
 
 
+func test_human_auto_chases_a_loose_ball_from_twelve_metres() -> void:
+	var sim := _sim(66, {"humans": [{"id": 0, "team": 0}], "auto_switch": false})
+	var h := sim.human_of(0)
+	var p := sim.players[h["player"]] as SimPlayer
+	sim.phase = C.PH_PLAY
+	p.pos = Vector2(-10.0, 0.0)
+	p.vel = Vector2.ZERO
+	sim.ball.owner = -1
+	sim.ball.pos = Vector3(0.0, C.BALL_R, 0.0)
+	sim.ball.vel = Vector3.ZERO
+	sim.ball_path = sim.ball.predict(40, 0.05)
+	h["input"] = InputFrame.new()
+	sim._human_control(h, C.TICK)
+	runner.check(p.vel.x > 0.0, "a controlled player automatically closes on a loose ball within twelve metres")
+
+
 func test_human_chase_assists_a_descending_ball() -> void:
 	var sim := _sim(63, {"humans": [{"id": 0, "team": 0}], "auto_switch": false})
 	var h := sim.human_of(0)
@@ -744,6 +760,23 @@ func test_fast_ball_over_bar_is_no_goal() -> void:
 		runner.check(b.in_goal == 0, "ball over the bar at %.2f m counted as a goal" % h)
 
 
+func test_fast_ball_hits_outfield_body_instead_of_tunneling() -> void:
+	var sim := _sim(64)
+	var defender := sim.players[1] as SimPlayer
+	for sp in sim.players:
+		var p := sp as SimPlayer
+		p.active = p == defender
+	defender.pos = Vector2.ZERO
+	defender.vel = Vector2.ZERO
+	defender.touch_cd = 0.0
+	sim.ball.reset(Vector2(-1.0, 0.0))
+	sim.ball.pos.y = 1.25
+	sim.ball.vel = Vector3(C.BALL_MAX_SPEED, 0.0, 0.0)
+	sim.ball.step(0.1, Callable(sim, "_resolve_player_ball_contact"))
+	runner.check(sim.ball.last_touch == defender.index, "swept body collision records the defender's touch")
+	runner.check(sim.ball.vel.x < 0.0 and sim.ball.pos.x < 0.0, "fast chest-high shot rebounds instead of crossing the player")
+
+
 func test_keeper_body_shots_can_beat_him() -> void:
 	## Body shots may be saved, but a goalkeeper must not be an automatic wall.
 	var through := 0
@@ -815,6 +848,28 @@ func test_kick_winds_up_before_ball_leaves() -> void:
 			left_at = i
 			break
 	runner.check(left_at >= 3 and left_at <= 9, "ball left after %d ticks" % left_at)
+
+
+func test_second_nearest_player_supports_loose_ball_chase() -> void:
+	var sim := _sim(65)
+	sim.phase = C.PH_PLAY
+	var first := sim.players[1] as SimPlayer
+	var second := sim.players[2] as SimPlayer
+	for sp in sim.players:
+		var p := sp as SimPlayer
+		p.active = p == first or p == second
+		p.vel = Vector2.ZERO
+	first.pos = Vector2(-4.0, 0.0)
+	second.pos = Vector2(-10.0, 0.0)
+	sim.ball.owner = -1
+	sim.ball.pos = Vector3(0.0, C.BALL_R, 0.0)
+	sim.ball.vel = Vector3.ZERO
+	sim.pass_target = -1
+	sim.ball_path = sim.ball.predict(40, 0.05)
+	sim._compute_chase_order()
+	TeamAI.think(sim, first, C.TICK)
+	TeamAI.think(sim, second, C.TICK)
+	runner.check(first.vel.x > 0.0 and second.vel.x > 0.0, "the nearest player and one nearby teammate both chase a loose ball")
 
 
 func test_one_presser_per_team() -> void:

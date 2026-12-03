@@ -371,7 +371,7 @@ func _play_tick(dt: float) -> void:
 	if ball.owner >= 0:
 		_keep_ball_with_owner()
 	else:
-		for e in ball.step(dt):
+		for e in ball.step(dt, Callable(self, "_resolve_player_ball_contact")):
 			if e == "out":
 				events.append({"type": "out", "axis": ball.out_axis, "at": ball.out_at})
 				_ball_out()
@@ -438,9 +438,9 @@ func _compute_chase_order() -> void:
 
 
 func _pick_presser(t: int, order: Array, times: Dictionary) -> void:
-	## Exactly one player per team chases the ball. A human-controlled player who is about
-	## as close as the best team-mate is the presser himself, so the AI does not join him.
-	## The choice is sticky (0.35 s margin) so two players do not swap and both run.
+	## Select one primary presser. A nearby second player may support on a loose ball.
+	## A human-controlled player close to the best team-mate becomes the primary presser,
+	## and a sticky choice prevents players from swapping roles every tick.
 	if order.is_empty():
 		presser[t] = -1
 		cover[t] = -1
@@ -894,6 +894,8 @@ func shoot(p: SimPlayer, hint: Vector2, power01: float, aim_z: float = 999.0, fi
 
 
 func _register_shot(p: SimPlayer) -> void:
+	pass_target = -1
+	pass_t = 0.0
 	shot_id += 1
 	shot_by = p.index
 	shot_live = true
@@ -1138,6 +1140,111 @@ func _keep_ball_with_owner() -> void:
 
 # ------------------------------------------------------------------ ball contests
 
+func _resolve_player_ball_contact(previous_pos: Vector3) -> void:
+	## Sweep each free-ball substep against outfield bodies so fast passes and shots cannot tunnel through them.
+	if ball.owner >= 0:
+		return
+	var start := Vector2(previous_pos.x, previous_pos.z)
+	var finish := ball_flat()
+	var segment := finish - start
+	var segment_length := segment.length()
+	var direction := segment / segment_length if segment_length > 0.0001 else Vector2.ZERO
+	var radius := C.PLAYER_R + C.BALL_R
+	var best: SimPlayer = null
+	var best_t := INF
+	var best_distance := INF
+	var best_contact := Vector3.ZERO
+	var best_normal := Vector2.ZERO
+	for so in players:
+		var p := so as SimPlayer
+		if not p.active or p.is_gk():
+			continue
+		if p.index == ball.last_touch and p.touch_cd > 0.0:
+			continue
+		if p.buf_action == C.ACT_AERIAL and p.can_act() and ball.pos.y >= C.AERIAL_MIN_Y and ball.pos.y <= C.AERIAL_MAX_Y and p.pos.distance_to(ball_flat()) <= C.AERIAL_REACH:
+			continue
+		var along := 0.0
+		var center_distance := 0.0
+		var closest := start
+		if segment_length > 0.0001:
+			along = (p.pos - start).dot(direction)
+			center_distance = clampf(along, 0.0, segment_length)
+			closest = start + direction * center_distance
+		var perpendicular := p.pos.distance_to(closest)
+		if perpendicular > radius:
+			continue
+		var body_height := C.PLAYER_CONTACT_HEIGHT
+		if p.state == C.ST_DOWN:
+			body_height = 0.55
+		elif p.state == C.ST_RECOVER or p.state == C.ST_SLIDE:
+			body_height = 1.0
+		var closest_t := center_distance / segment_length if segment_length > 0.0001 else 0.0
+		var line_closest := start + direction * along
+		var line_perpendicular := p.pos.distance_to(line_closest)
+		var entry_offset := sqrt(maxf(0.0, radius * radius - line_perpendicular * line_perpendicular))
+		var hit_distance := clampf(along - entry_offset, 0.0, segment_length)
+		var hit_t := hit_distance / segment_length if segment_length > 0.0001 else 0.0
+		var contact := previous_pos.lerp(ball.pos, hit_t)
+		if contact.y > body_height:
+			var closest_height := lerpf(previous_pos.y, ball.pos.y, closest_t)
+			if closest_height > body_height:
+				continue
+			hit_t = closest_t
+			contact = previous_pos.lerp(ball.pos, hit_t)
+		if contact.y < C.BALL_R - 0.02:
+			continue
+		var distance := contact.distance_squared_to(Vector3(p.pos.x, contact.y, p.pos.y))
+		if best == null or hit_t < best_t or (is_equal_approx(hit_t, best_t) and distance < best_distance):
+			best = p
+			best_t = hit_t
+			best_distance = distance
+			best_contact = contact
+			best_normal = Vector2(contact.x - p.pos.x, contact.z - p.pos.y).normalized()
+	if best == null:
+		return
+	var normal := best_normal
+	if normal.length_squared() < 0.001:
+		var incoming := Vector2(ball.vel.x, ball.vel.z)
+		normal = -incoming.normalized() if incoming.length_squared() > 0.001 else Vector2.RIGHT
+	var control_height := C.CONTROL_MAX_Y
+	if best.index == pass_target and ball.vel.y < 0.0:
+		control_height = C.CHEST_MAX_Y
+	var relative_speed := (Vector2(ball.vel.x, ball.vel.z) - best.vel).length()
+	var trap_limit := 15.0 + best.data.stat("pas") * 0.4
+	if best.state != C.ST_SLIDE and best.can_touch() and best_contact.y <= control_height and relative_speed < trap_limit:
+		ball.pos = best_contact
+		ball.vel = Vector3.ZERO
+		return
+	if best.state == C.ST_SLIDE:
+		best.slide_done = true
+		var slide_dir := best.facing.rotated(rng.randf_range(-0.45, 0.45))
+		var slide_speed := 7.0 + best.data.stat("tkl") * 0.25
+		ball.vel = Vector3(slide_dir.x * slide_speed, 1.2, slide_dir.y * slide_speed)
+		events.append({"type": "tackle", "by": best.index, "slide": true})
+	else:
+		var horizontal := Vector2(ball.vel.x, ball.vel.z)
+		var into_speed := horizontal.dot(normal)
+		if into_speed < 0.0:
+			horizontal -= normal * into_speed * 1.35
+		horizontal *= 0.92
+		if horizontal.length_squared() < 0.64:
+			horizontal = normal * 1.6
+		ball.vel.x = horizontal.x
+		ball.vel.z = horizontal.y
+		if best_contact.y > 1.1 and ball.vel.y < 0.0:
+			ball.vel.y = 0.6
+		events.append({"type": "deflect", "by": best.index})
+	ball.pos = Vector3(best.pos.x + normal.x * (radius + 0.02), maxf(best_contact.y, C.BALL_R), best.pos.y + normal.y * (radius + 0.02))
+	if ball.last_touch >= 0 and (players[ball.last_touch] as SimPlayer).team != best.team:
+		pass_from = -1
+	ball.last_touch = best.index
+	touch_id += 1
+	best.touch_cd = maxf(best.touch_cd, C.TOUCH_COOLDOWN)
+	pass_target = -1
+	pass_t = 0.0
+	shot_live = false
+
+
 func _acquire() -> void:
 	if ball.owner >= 0:
 		return
@@ -1184,6 +1291,8 @@ func _acquire() -> void:
 		ball.last_touch = p.index
 		touch_id += 1
 		p.touch_cd = 0.2
+		pass_target = -1
+		pass_t = 0.0
 		shot_live = false
 		events.append({"type": "deflect", "by": p.index})
 
@@ -1220,8 +1329,8 @@ func _gain(p: SimPlayer) -> void:
 	ball.vel = Vector3.ZERO
 	p.steal_guard = 0.35
 	shot_live = false
-	if pass_target == p.index:
-		pass_target = -1
+	pass_target = -1
+	pass_t = 0.0
 	if prev != p.team:
 		events.append({"type": "control", "by": p.index})
 
@@ -1282,6 +1391,8 @@ func _slides() -> void:
 			ball.vel = Vector3(dir.x * spd, 1.2, dir.y * spd)
 			ball.last_touch = p.index
 			touch_id += 1
+			pass_target = -1
+			pass_t = 0.0
 			shot_live = false
 			events.append({"type": "tackle", "by": p.index, "slide": true})
 			continue
@@ -1692,6 +1803,8 @@ func _keeper_saves() -> void:
 				ball.last_touch = p.index
 				touch_id += 1
 				p.touch_cd = 0.4
+				pass_target = -1
+				pass_t = 0.0
 				shot_live = false
 				events.append({"type": "save", "by": p.index, "catch": false})
 		else:

@@ -2,7 +2,7 @@ class_name TeamAI
 extends RefCounted
 ## Outfield decision making for players without a human controller.
 ## Team shape: a block that slides with the ball, roles keep their lanes and depth,
-## one player presses, one covers, the rest hold zones and mark runners inside them.
+## one primary player presses, nearby support can join loose-ball chases, and the rest hold zones.
 
 const SPACING := 9.0        # maintain usable lanes with ten outfielders per side
 
@@ -24,6 +24,7 @@ static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
 	var spread := true
 	var is_presser: bool = sim.presser[p.team] == p.index
 	var is_cover: bool = sim.cover[p.team] == p.index
+	var support_press := owner < 0 and sim.chase_rank(p) == 1 and p.pos.distance_to(bf) < 18.0
 	if team_has:
 		target = attack_spot(sim, p)
 	elif sim.pass_target == p.index and owner < 0:
@@ -31,14 +32,14 @@ static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
 		mul = 1.0
 		spread = false
 		_maybe_first_time(sim, p, lvl)
-	elif owner < 0 and sim.pass_target >= 0 and (sim.players[sim.pass_target] as SimPlayer).team == p.team:
+	elif owner < 0 and sim.pass_target >= 0 and (sim.players[sim.pass_target] as SimPlayer).team == p.team and not support_press:
 		# a team-mate is about to receive: keep the shape instead of running at the ball
 		target = attack_spot(sim, p)
-	elif is_presser:
+	elif is_presser or support_press:
 		target = sim.intercept_point(p)
 		mul = float(lvl["pace"])
 		spread = false
-		if opp_has:
+		if opp_has and is_presser:
 			var c := sim.players[owner] as SimPlayer
 			var d := p.pos.distance_to(c.pos)
 			var from_behind := (c.pos - p.pos).dot(c.facing) > 0.2

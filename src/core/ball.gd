@@ -43,7 +43,7 @@ func ground_speed() -> float:
 const MAX_STEP := 0.1
 
 
-func step(dt: float) -> Array:
+func step(dt: float, collision_callback: Callable = Callable()) -> Array:
 	var ev: Array = []
 	if owner >= 0 or out_of_play:
 		return ev
@@ -54,13 +54,13 @@ func step(dt: float) -> Array:
 	var n := maxi(1, ceili(sp * dt / MAX_STEP))
 	var h := dt / n
 	for i in n:
-		_sub_step(h, ev)
-		if in_goal != 0 or out_of_play:
+		_sub_step(h, ev, collision_callback)
+		if in_goal != 0 or out_of_play or owner >= 0:
 			break
 	return ev
 
 
-func _sub_step(dt: float, ev: Array) -> void:
+func _sub_step(dt: float, ev: Array, collision_callback: Callable = Callable()) -> void:
 	var previous_pos := pos
 	vel.y -= C.GRAVITY * dt
 	vel *= 1.0 - C.BALL_AIR_DRAG * dt
@@ -84,6 +84,10 @@ func _sub_step(dt: float, ev: Array) -> void:
 			hv = hv / s * ns
 			vel.x = hv.x
 			vel.z = hv.y
+	if collision_callback.is_valid():
+		collision_callback.call(previous_pos)
+		if owner >= 0:
+			return
 	spin += ground_speed() * dt / C.BALL_R
 	_collide_arena(ev, previous_pos)
 
