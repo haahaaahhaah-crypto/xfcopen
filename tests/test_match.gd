@@ -476,9 +476,10 @@ func test_ai_match_runs_to_full_time() -> void:
 			return
 	runner.check(sim.phase == C.PH_FULLTIME, "match did not finish")
 	var goals: int = sim.score[0] + sim.score[1]
+	var shots: int = sim.stats[0]["shots"] + sim.stats[1]["shots"]
 	print("    score %d-%d, shots %d/%d, saves %d/%d" % [sim.score[0], sim.score[1], sim.stats[0]["shots"], sim.stats[1]["shots"], sim.stats[0]["saves"], sim.stats[1]["saves"]])
 	runner.check(goals <= 16, "too many goals: %d" % goals)
-	runner.check(sim.stats[0]["shots"] + sim.stats[1]["shots"] >= 4, "teams should shoot")
+	runner.check(shots >= 4, "teams should shoot: %d shots, poss %s/%s, owner %d" % [shots, sim.stats[0]["poss"], sim.stats[1]["poss"], sim.ball.owner])
 
 
 func test_balance_over_seeds() -> void:
