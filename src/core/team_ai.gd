@@ -229,10 +229,10 @@ static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) ->
 	p.think_t = float(lvl["react"]) * sim.rng.randf_range(0.7, 1.3)
 	var rng := sim.rng
 	# shoot
-	var shoot_range := 22.0 + p.data.stat("sht") * 0.55
-	var angle_ok := absf(p.pos.y) < 18.0 or dist_goal < 20.0
+	var shoot_range := 18.0 + p.data.stat("sht") * 0.5
+	var angle_ok := absf(p.pos.y) < 16.0 or dist_goal < 17.0
 	if dist_goal < shoot_range and angle_ok:
-		var want := float(lvl["shoot"]) * (1.3 - dist_goal / shoot_range)
+		var want := float(lvl["shoot"]) * (1.4 - dist_goal / shoot_range)
 		if pressure < 2.0:
 			want += 0.25
 		if rng.randf() < want:

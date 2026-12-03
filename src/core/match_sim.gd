@@ -643,13 +643,13 @@ func shoot(p: SimPlayer, hint: Vector2, power01: float, aim_z: float = 999.0, fi
 			var side := -signf(gk.pos.y - from.y * 0.3)
 			if side == 0.0:
 				side = 1.0 if rng.randf() < 0.5 else -1.0
-			aim_z = side * (C.GOAL_HW - 0.55)
+			aim_z = side * C.GOAL_HW * 0.7
 	var target := Vector2(g.x, aim_z)
 	var d := target - from
 	var dist := d.length()
 	var s01 := C.stat01(p.data.stat("sht"))
 	var speed := lerpf(C.SHOT_MIN, C.SHOT_MAX, s01 * 0.55 + power01 * 0.45)
-	var sigma := lerpf(8.0, 2.2, s01) * (1.0 + dist / 22.0)
+	var sigma := lerpf(7.0, 2.0, s01) * (1.0 + dist / 30.0)
 	if p.human < 0:
 		sigma *= level(p.team)["aim"]
 	if first_time:
