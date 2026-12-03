@@ -24,7 +24,7 @@ OpenPitchbox is the answer to that. The game is rebuilt from scratch from the de
 ## What it does
 
 **The match**
-- Six a side on a 48 × 29 m indoor pitch with boards and sloping goal nets. There are no throw-ins or corners.
+- Six a side on a 120 × 82 m pitch with boards and sloping goal nets. The goals have a 7.32 m opening and are 2.44 m high. There are no throw-ins or corners.
 - Four action buttons: pass, shoot (hold for power) or slide tackle, lob, and volley / header / bicycle kick. Press before the ball arrives to play it first time.
 - Players differ: pace, shooting, passing, tackling and goalkeeping each come from 1 to 20. A quick winger really outruns a slow centre-back.
 - Teams keep a shape. One player presses the ball, one covers behind him, and the rest hold their zones and pick up runners. There are four difficulty levels.

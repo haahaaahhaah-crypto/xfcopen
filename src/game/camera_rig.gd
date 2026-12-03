@@ -45,12 +45,14 @@ func _apply(_dt: float) -> void:
 			eye = Vector3(ex - end_dir * 12.0, 9.0, fz * 0.6)
 			at = Vector3(ex + end_dir * 5.0, 0.0, fz * 0.8)
 		CAM_TOP:
-			fov = 44.0
-			eye = Vector3(fx * 0.8, 30.0, fz * 0.3 + 5.0)
+			# High enough to keep the full regulation-size pitch in the tactical view.
+			fov = 50.0
+			eye = Vector3(fx * 0.8, 92.0, fz * 0.3 + 5.0)
 			at = Vector3(fx * 0.75, 0.0, fz * 0.25)
 		_:
-			fov = 38.0
-			eye = Vector3(fx * 0.9, 13.5, fz * 0.35 + C.HZ + 7.0)
+			# Broadcast view frames the full pitch without making the players too small.
+			fov = 50.0
+			eye = Vector3(fx * 0.9, 26.0, fz * 0.35 + C.HZ + 30.0)
 			at = Vector3(fx * 0.9, 0.0, fz * 0.6)
 	if shake > 0.0:
 		var t := Time.get_ticks_msec() / 1000.0

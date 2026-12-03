@@ -90,7 +90,7 @@ func _collide_arena(ev: Array) -> void:
 	var ax := absf(pos.x)
 	var sx := signf(pos.x) if pos.x != 0.0 else 1.0
 	# --- goal frame and nets ---
-	var mouth := absf(pos.z) < C.GOAL_HW - r * 0.5 and pos.y < C.GOAL_H - r * 0.5
+	var mouth := absf(pos.z) < C.GOAL_HW - r and pos.y < C.GOAL_H - r
 	if ax < C.HX - r:
 		in_box = false
 	elif mouth:
@@ -132,8 +132,8 @@ func _collide_arena(ev: Array) -> void:
 		_reflect(Vector3(-sx, 0, 0), C.BALL_WALL_REST)
 		ev.append("wall")
 	# posts (vertical cylinders at the mouth edges)
-	if pos.y < C.GOAL_H + r:
-		for pz: float in [-C.GOAL_HW, C.GOAL_HW]:
+	if pos.y < C.GOAL_H + C.POST_R * 2.0 + r:
+		for pz: float in [-C.GOAL_POST_CENTER_Z, C.GOAL_POST_CENTER_Z]:
 			var d := Vector2(pos.x - sx * C.HX, pos.z - pz)
 			var mind := r + C.POST_R
 			if d.length_squared() < mind * mind and d.length_squared() > 0.000001:
@@ -144,14 +144,14 @@ func _collide_arena(ev: Array) -> void:
 				_reflect(Vector3(n2.x, 0, n2.y), C.BALL_WALL_REST)
 				ev.append("post")
 	# crossbar (horizontal cylinder along z)
-	if absf(pos.z) < C.GOAL_HW + r:
-		var d2 := Vector2(pos.x - sx * C.HX, pos.y - C.GOAL_H)
+	if absf(pos.z) < C.GOAL_HW + C.POST_R * 2.0 + r:
+		var d2 := Vector2(pos.x - sx * C.HX, pos.y - C.GOAL_BAR_Y)
 		var mind2 := r + C.POST_R
 		if d2.length_squared() < mind2 * mind2 and d2.length_squared() > 0.000001:
 			var dl2 := d2.length()
 			var n3 := d2 / dl2
 			pos.x = sx * C.HX + n3.x * mind2
-			pos.y = C.GOAL_H + n3.y * mind2
+			pos.y = C.GOAL_BAR_Y + n3.y * mind2
 			_reflect(Vector3(n3.x, n3.y, 0), C.BALL_WALL_REST)
 			ev.append("post")
 	# --- side boards ---

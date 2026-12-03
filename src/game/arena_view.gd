@@ -1,7 +1,7 @@
 class_name ArenaView
 extends Node3D
-## Indoor arena: turf pitch (shader), LED boards and glass, goals with nets,
-## concrete stands with a crowd, roof light banks, lighting and post-processing.
+## Full-size night pitch with dark turf, perimeter boards, goals and nets,
+## concrete stands, floodlights and post-processing.
 
 var crowd_mat: ShaderMaterial
 var near_stand: Node3D        # stand between the side cameras and the pitch
@@ -11,7 +11,7 @@ var _net_t := {}
 
 const BOARD_H := 1.0
 const GLASS_H := 1.6
-const LINE_PX_PER_M := 20.0
+const LINE_PX_PER_M := 16.0
 
 
 var _low := false     # phone graphics profile
@@ -51,7 +51,7 @@ func cheer(amount: float = 1.0) -> void:
 # ------------------------------------------------------------------ pitch
 
 func _line_texture() -> ImageTexture:
-	## White line markings on transparent, sampled by the turf shader.
+	## White, regulation-size markings on transparent turf.
 	var w := int(C.HX * 2.0 * LINE_PX_PER_M)
 	var h := int(C.HZ * 2.0 * LINE_PX_PER_M)
 	var img := Image.create(w, h, false, Image.FORMAT_LA8)
@@ -59,18 +59,39 @@ func _line_texture() -> ImageTexture:
 	var line := Color(1, 1, 1, 1)
 	var lw := 2
 	img.fill_rect(Rect2i(w / 2 - 1, 0, lw, h), line)
-	_circle(img, Vector2(w / 2.0, h / 2.0), 3.0 * LINE_PX_PER_M, lw, line)
-	_disc(img, Vector2(w / 2.0, h / 2.0), 3, line)
+	img.fill_rect(Rect2i(0, 0, w, lw), line)
+	img.fill_rect(Rect2i(0, h - lw, w, lw), line)
+	img.fill_rect(Rect2i(0, 0, lw, h), line)
+	img.fill_rect(Rect2i(w - lw, 0, lw, h), line)
+	_circle(img, Vector2(w / 2.0, h / 2.0), C.CENTER_CIRCLE_R * LINE_PX_PER_M, lw, line)
+	_disc(img, Vector2(w / 2.0, h / 2.0), 2, line)
 	for side in [0, 1]:
-		var bw := int(C.BOX_DEPTH * LINE_PX_PER_M)
-		var bx := 0 if side == 0 else w - bw
-		var by := int((C.HZ - C.BOX_HW) * LINE_PX_PER_M)
-		var bh := int(C.BOX_HW * 2.0 * LINE_PX_PER_M)
-		_rect_outline(img, Rect2i(bx, by, bw, bh), lw, line)
-		var sx := int((C.BOX_DEPTH - 1.8) * LINE_PX_PER_M)
-		_disc(img, Vector2(sx if side == 0 else w - sx, h / 2.0), 3, line)
-		var gx := 0 if side == 0 else w - lw
-		img.fill_rect(Rect2i(gx, int((C.HZ - C.GOAL_HW) * LINE_PX_PER_M), lw, int(C.GOAL_HW * 2.0 * LINE_PX_PER_M)), line)
+		var box_w := int(C.BOX_DEPTH * LINE_PX_PER_M)
+		var box_x := 0 if side == 0 else w - box_w
+		var box_y := int((C.HZ - C.BOX_HW) * LINE_PX_PER_M)
+		var box_h := int(C.BOX_HW * 2.0 * LINE_PX_PER_M)
+		_rect_outline(img, Rect2i(box_x, box_y, box_w, box_h), lw, line)
+		var goal_area_w := int(C.GOAL_AREA_DEPTH * LINE_PX_PER_M)
+		var goal_area_x := 0 if side == 0 else w - goal_area_w
+		var goal_area_y := int((C.HZ - C.GOAL_AREA_HW) * LINE_PX_PER_M)
+		var goal_area_h := int(C.GOAL_AREA_HW * 2.0 * LINE_PX_PER_M)
+		_rect_outline(img, Rect2i(goal_area_x, goal_area_y, goal_area_w, goal_area_h), lw, line)
+		var spot_x := int(C.PENALTY_SPOT * LINE_PX_PER_M)
+		if side == 1:
+			spot_x = w - spot_x
+		_disc(img, Vector2(spot_x, h / 2.0), 2, line)
+		var arc_angle := acos((C.BOX_DEPTH - C.PENALTY_SPOT) / C.CENTER_CIRCLE_R)
+		if side == 0:
+			_arc(img, Vector2(spot_x, h / 2.0), C.CENTER_CIRCLE_R * LINE_PX_PER_M, -arc_angle, arc_angle, lw, line)
+		else:
+			_arc(img, Vector2(spot_x, h / 2.0), C.CENTER_CIRCLE_R * LINE_PX_PER_M, PI - arc_angle, PI + arc_angle, lw, line)
+	for sx: float in [0.0, 1.0]:
+		for sz: float in [0.0, 1.0]:
+			var center := Vector2(sx * w, sz * h)
+			var start := PI * 0.5 if sx > 0.0 else 0.0
+			if sz > 0.0:
+				start = PI if sx > 0.0 else -PI * 0.5
+			_arc(img, center, LINE_PX_PER_M, start, start + PI * 0.5, lw, line)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -81,9 +102,9 @@ func _pitch() -> void:
 shader_type spatial;
 render_mode diffuse_burley;
 uniform sampler2D lines : filter_linear_mipmap_anisotropic;
-uniform vec3 grass_a : source_color = vec3(0.17, 0.33, 0.15);
-uniform vec3 grass_b : source_color = vec3(0.15, 0.29, 0.13);
-uniform vec2 size = vec2(40.0, 24.0);
+uniform vec3 grass_a : source_color = vec3(0.09, 0.28, 0.10);
+uniform vec3 grass_b : source_color = vec3(0.07, 0.22, 0.08);
+uniform vec2 size = vec2(120.0, 82.0);
 varying vec3 wpos;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) {
@@ -118,7 +139,7 @@ void fragment() {
 	mi.material_override = m
 	add_child(mi)
 	var floor_m := PlaneMesh.new()
-	floor_m.size = Vector2(160, 120)
+	floor_m.size = Vector2(C.HX * 2.0 + 24.0, C.HZ * 2.0 + 24.0)
 	var fm := MeshInstance3D.new()
 	fm.mesh = floor_m
 	fm.position.y = -0.02
@@ -130,6 +151,14 @@ func _circle(img: Image, c: Vector2, r: float, lw: int, col: Color) -> void:
 	var steps := int(r * 8.0)
 	for i in steps:
 		var a := TAU * i / steps
+		var p := c + Vector2(cos(a), sin(a)) * r
+		img.fill_rect(Rect2i(int(p.x) - lw / 2, int(p.y) - lw / 2, lw, lw), col)
+
+
+func _arc(img: Image, c: Vector2, r: float, start: float, finish: float, lw: int, col: Color) -> void:
+	var steps := maxi(int(absf(finish - start) * r), 8)
+	for i in range(steps + 1):
+		var a := lerpf(start, finish, float(i) / steps)
 		var p := c + Vector2(cos(a), sin(a)) * r
 		img.fill_rect(Rect2i(int(p.x) - lw / 2, int(p.y) - lw / 2, lw, lw), col)
 
@@ -216,10 +245,11 @@ func _boards() -> void:
 			_board(Vector2(x0, side * C.HZ), Vector2(x1, side * C.HZ), ads[k], ad_cols[k])
 	for sx: float in [-1.0, 1.0]:
 		for sz: float in [-1.0, 1.0]:
-			_board(Vector2(sx * C.HX, sz * C.GOAL_HW), Vector2(sx * C.HX, sz * cz))
-		# wall above and around the goal
-		_box_at(Vector3(0.2, BOARD_H + GLASS_H - C.GOAL_H, C.GOAL_HW * 2.0 + 0.2), Vector3(sx * (C.HX + C.GOAL_DEPTH + 0.1), C.GOAL_H + (BOARD_H + GLASS_H - C.GOAL_H) * 0.5, 0), 0.0, Looks.mat(Color("15181d"), 0.6))
-		_box_at(Vector3(0.2, C.GOAL_H, C.GOAL_HW * 2.0 + 0.2), Vector3(sx * (C.HX + C.GOAL_DEPTH + 0.25), C.GOAL_H * 0.5, 0), 0.0, Looks.mat(Color("15181d"), 0.6))
+			_board(Vector2(sx * C.HX, sz * C.GOAL_POST_CENTER_Z), Vector2(sx * C.HX, sz * cz))
+		# Close the end wall above and behind the full-width goal.
+		var goal_wall_width := C.GOAL_HW * 2.0 + C.POST_R * 4.0 + 0.2
+		_box_at(Vector3(0.2, BOARD_H + GLASS_H - C.GOAL_H, goal_wall_width), Vector3(sx * (C.HX + C.GOAL_DEPTH + 0.1), C.GOAL_H + (BOARD_H + GLASS_H - C.GOAL_H) * 0.5, 0), 0.0, Looks.mat(Color("15181d"), 0.6))
+		_box_at(Vector3(0.2, C.GOAL_H, goal_wall_width), Vector3(sx * (C.HX + C.GOAL_DEPTH + 0.25), C.GOAL_H * 0.5, 0), 0.0, Looks.mat(Color("15181d"), 0.6))
 	var steps := 6
 	for sx: float in [-1.0, 1.0]:
 		for sz: float in [-1.0, 1.0]:
@@ -234,24 +264,25 @@ func _boards() -> void:
 
 func _goal(sx: float) -> void:
 	var white := Looks.mat(Color("eeeeee"), 0.35)
-	for pz: float in [-C.GOAL_HW, C.GOAL_HW]:
+	var post_height := C.GOAL_H + C.POST_R * 2.0
+	for pz: float in [-C.GOAL_POST_CENTER_Z, C.GOAL_POST_CENTER_Z]:
 		var post := CylinderMesh.new()
 		post.top_radius = C.POST_R
 		post.bottom_radius = C.POST_R
-		post.height = C.GOAL_H
+		post.height = post_height
 		var pi := MeshInstance3D.new()
 		pi.mesh = post
 		pi.material_override = white
-		pi.position = Vector3(sx * C.HX, C.GOAL_H * 0.5, pz)
+		pi.position = Vector3(sx * C.HX, post_height * 0.5, pz)
 		add_child(pi)
 	var bar := CylinderMesh.new()
 	bar.top_radius = C.POST_R
 	bar.bottom_radius = C.POST_R
-	bar.height = C.GOAL_HW * 2.0 + C.POST_R * 2.0
+	bar.height = C.GOAL_HW * 2.0 + C.POST_R * 4.0
 	var bi := MeshInstance3D.new()
 	bi.mesh = bar
 	bi.material_override = white
-	bi.position = Vector3(sx * C.HX, C.GOAL_H, 0)
+	bi.position = Vector3(sx * C.HX, C.GOAL_BAR_Y, 0)
 	bi.rotation.x = PI * 0.5
 	add_child(bi)
 	# net: short roof, then a sloping back down to a ground bar, side panels follow the profile
@@ -263,11 +294,11 @@ func _goal(sx: float) -> void:
 	nets.append(net)
 	# stanchions: roof bars, sloping back bars, ground bar
 	var tube := Looks.mat(Color("d9d9d9"), 0.4)
-	for pz: float in [-C.GOAL_HW, C.GOAL_HW]:
-		_bar(Vector3(sx * C.HX, C.GOAL_H, pz), Vector3(sx * (C.HX + C.NET_TOP_DEPTH), C.GOAL_H - 0.05, pz), 0.025, tube)
+	for pz: float in [-C.GOAL_POST_CENTER_Z, C.GOAL_POST_CENTER_Z]:
+		_bar(Vector3(sx * C.HX, C.GOAL_BAR_Y, pz), Vector3(sx * (C.HX + C.NET_TOP_DEPTH), C.GOAL_H - 0.05, pz), 0.025, tube)
 		_bar(Vector3(sx * (C.HX + C.NET_TOP_DEPTH), C.GOAL_H - 0.05, pz), Vector3(sx * (C.HX + C.GOAL_DEPTH), 0.02, pz), 0.025, tube)
 		_bar(Vector3(sx * C.HX, 0.02, pz), Vector3(sx * (C.HX + C.GOAL_DEPTH), 0.02, pz), 0.025, tube)
-	_bar(Vector3(sx * (C.HX + C.GOAL_DEPTH), 0.02, -C.GOAL_HW), Vector3(sx * (C.HX + C.GOAL_DEPTH), 0.02, C.GOAL_HW), 0.03, tube)
+	_bar(Vector3(sx * (C.HX + C.GOAL_DEPTH), 0.02, -C.GOAL_POST_CENTER_Z), Vector3(sx * (C.HX + C.GOAL_DEPTH), 0.02, C.GOAL_POST_CENTER_Z), 0.03, tube)
 
 
 func _bar(a: Vector3, b: Vector3, r: float, m: Material) -> void:
@@ -317,12 +348,12 @@ func _net_mesh(sx: float) -> ArrayMesh:
 				var u := float(i + c[0]) / nu
 				var v := float(j + c[1]) / nv
 				var pr := _net_profile(v)
-				var z := lerpf(-C.GOAL_HW, C.GOAL_HW, u)
+				var z := lerpf(-C.GOAL_POST_CENTER_Z, C.GOAL_POST_CENTER_Z, u)
 				var sag := sin(u * PI) * 0.06 * sin(v * PI)
 				quad.append([Vector3(sx * (C.HX + pr.x + sag), pr.y - sag * 0.5, z), Vector2(z / mesh_size, v * total / mesh_size), v])
 			_quad_tris(st, quad)
 	# side panels: polygon under the profile, filled down to the ground
-	for pz: float in [-C.GOAL_HW, C.GOAL_HW]:
+	for pz: float in [-C.GOAL_POST_CENTER_Z, C.GOAL_POST_CENTER_Z]:
 		for j in nv:
 			for i in 8:
 				var quad2: Array = []

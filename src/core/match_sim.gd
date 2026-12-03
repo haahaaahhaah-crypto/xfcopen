@@ -493,13 +493,13 @@ func _human_control(h: Dictionary, dt: float) -> void:
 			if t >= 0:
 				pass_to(p, players[t])
 			else:
-				kick(p, C.v3(dir * 12.0, 0.3), "pass")
+				kick(p, C.v3(dir * 18.0, 0.3), "pass")
 		elif inp.lob_pressed:
 			var lt := choose_pass_target(p, dir, true)
 			if lt >= 0:
 				lob_to(p, (players[lt] as SimPlayer).pos + (players[lt] as SimPlayer).vel * 0.6, lt)
 			else:
-				lob_to(p, p.pos + dir * 14.0, -1)
+				lob_to(p, p.pos + dir * 28.0, -1)
 		elif inp.aerial_pressed:
 			flick_up(p, dir)
 		elif inp.shoot_pressed:
@@ -957,7 +957,7 @@ func _first_time(p: SimPlayer) -> bool:
 		if lt >= 0:
 			lob_to(p, (players[lt] as SimPlayer).pos, lt)
 		else:
-			lob_to(p, p.pos + p.buf_dir.normalized() * 14.0, -1)
+			lob_to(p, p.pos + p.buf_dir.normalized() * 28.0, -1)
 		return true
 	return false
 
@@ -1202,7 +1202,7 @@ func _aerials() -> void:
 		var vy: float
 		var aim_z := clampf(p.buf_dir.y, -1.0, 1.0) * (C.GOAL_HW - 0.4) if absf(p.buf_dir.y) > 0.3 else rng.randf_range(-1.0, 1.0) * (C.GOAL_HW - 0.6)
 		var d := Vector2(g.x, aim_z) - bf
-		var sigma := lerpf(16.0, 6.0, s01) * (1.0 + d.length() / 18.0)
+		var sigma := lerpf(16.0, 6.0, s01) * (1.0 + d.length() / 30.0)
 		if p.human < 0:
 			sigma *= level(p.team)["aim"]
 		match kind:
@@ -1216,7 +1216,7 @@ func _aerials() -> void:
 			_:
 				speed = lerpf(19.0, 28.0, s01)
 				vy = rng.randf_range(-0.5, 3.5)
-		var is_shot := d.length() < 18.0
+		var is_shot := d.length() < 30.0
 		if not is_shot:
 			# far from goal: an aerial is a clearance up the pitch
 			sigma = 30.0
@@ -1265,12 +1265,12 @@ func _keeper_ai(p: SimPlayer, dt: float) -> void:
 				t = choose_pass_target(p, Vector2.ZERO)
 			if t >= 0:
 				var q := players[t] as SimPlayer
-				if q.pos.distance_to(p.pos) > 16.0:
+				if q.pos.distance_to(p.pos) > 26.0:
 					lob_to(p, q.pos, t)
 				else:
 					pass_to(p, q)
 			else:
-				lob_to(p, p.pos + Vector2(dirx * 18.0, rng.randf_range(-5, 5)), -1)
+				lob_to(p, p.pos + Vector2(dirx * 30.0, rng.randf_range(-8, 8)), -1)
 		return
 	if not p.can_act():
 		return

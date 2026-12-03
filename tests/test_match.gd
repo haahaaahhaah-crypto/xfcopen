@@ -30,6 +30,15 @@ func _invariants(sim: MatchSim) -> String:
 	return ""
 
 
+func test_standard_pitch_and_goal_dimensions() -> void:
+	runner.check(is_equal_approx(C.HX * 2.0, 120.0), "pitch length should be 120 m")
+	runner.check(is_equal_approx(C.HZ * 2.0, 82.0), "pitch width should be 82 m")
+	runner.check(is_equal_approx(C.GOAL_HW * 2.0, 7.32), "clear goal opening should be 7.32 m")
+	runner.check(is_equal_approx(C.GOAL_H, 2.44), "clear goal height should be 2.44 m")
+	runner.check(is_equal_approx(C.GOAL_POST_CENTER_Z - C.POST_R, C.GOAL_HW), "post faces should preserve the clear goal width")
+	runner.check(is_equal_approx(C.GOAL_BAR_Y - C.POST_R, C.GOAL_H), "bar underside should preserve the clear goal height")
+
+
 func test_ball_rolls_and_stops() -> void:
 	var b := SimBall.new()
 	b.reset(Vector2.ZERO)
@@ -42,7 +51,7 @@ func test_ball_rolls_and_stops() -> void:
 
 func test_side_board_rebounds() -> void:
 	var b := SimBall.new()
-	b.reset(Vector2(0, 10))
+	b.reset(Vector2(0, C.HZ - 5.0))
 	b.vel = Vector3(0, 0, 15)
 	var hit := false
 	for i in 60:
@@ -55,7 +64,7 @@ func test_side_board_rebounds() -> void:
 
 func test_shot_into_empty_goal_scores() -> void:
 	var b := SimBall.new()
-	b.reset(Vector2(10, 0.5))
+	b.reset(Vector2(C.HX - 14.0, 0.5))
 	b.vel = Vector3(25, 2.0, 0.3)
 	for i in 120:
 		b.step(C.TICK)
@@ -66,7 +75,7 @@ func test_shot_into_empty_goal_scores() -> void:
 
 func test_shot_over_bar_comes_back() -> void:
 	var b := SimBall.new()
-	b.reset(Vector2(14, 0))
+	b.reset(Vector2(C.HX - 10.0, 0))
 	b.vel = Vector3(24, 12.0, 0)
 	for i in 180:
 		b.step(C.TICK)
@@ -76,7 +85,7 @@ func test_shot_over_bar_comes_back() -> void:
 
 func test_wide_shot_hits_end_board() -> void:
 	var b := SimBall.new()
-	b.reset(Vector2(14, 6))
+	b.reset(Vector2(C.HX - 10.0, 6))
 	b.vel = Vector3(24, 1.0, 0)
 	for i in 120:
 		b.step(C.TICK)
@@ -86,7 +95,7 @@ func test_wide_shot_hits_end_board() -> void:
 
 func test_corner_keeps_ball_inside() -> void:
 	var b := SimBall.new()
-	b.reset(Vector2(15, 7))
+	b.reset(Vector2(C.HX - 4.0, C.HZ - 4.0))
 	b.vel = Vector3(20, 0, 14)
 	for i in 240:
 		b.step(C.TICK)
@@ -101,7 +110,7 @@ func test_corner_keeps_ball_inside() -> void:
 
 func test_post_deflects() -> void:
 	var b := SimBall.new()
-	b.reset(Vector2(15, C.GOAL_HW))
+	b.reset(Vector2(C.HX - 9.0, C.GOAL_HW))
 	b.vel = Vector3(20, 0.5, 0)
 	var post := false
 	for i in 60:
@@ -251,11 +260,11 @@ func test_bicycle_kick_from_high_ball() -> void:
 	sim.phase = C.PH_PLAY
 	var p := sim.players[5] as SimPlayer
 	p.human = 0
-	p.pos = Vector2(14, 0)
+	p.pos = Vector2(C.HX - 14.0, 0)
 	p.facing = Vector2(-1, 0)
 	p.vel = Vector2.ZERO
 	sim.ball.owner = -1
-	sim.ball.pos = Vector3(13.2, 1.2, 0)
+	sim.ball.pos = Vector3(C.HX - 14.8, 1.2, 0)
 	sim.ball.vel = Vector3(0, 0.5, 0)
 	for sp in sim.players:
 		if sp != p:
@@ -318,7 +327,7 @@ func test_team_keeps_shape() -> void:
 func test_back_net_slopes() -> void:
 	## A high shot into the top of the goal is stopped by the sloping net before the back bar.
 	var b := SimBall.new()
-	b.reset(Vector2(15, 0))
+	b.reset(Vector2(C.HX - 9.0, 0))
 	b.pos.y = 2.0
 	b.vel = Vector3(22, 0.5, 0)
 	var max_x := 0.0
