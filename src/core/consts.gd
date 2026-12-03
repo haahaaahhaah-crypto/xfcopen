@@ -6,17 +6,17 @@ extends RefCounted
 
 const TICK := 1.0 / 60.0
 
-# Arena (inner faces of the boards)
-const HX := 24.0             # 48 x 29 m: room for six a side to spread and pass
-const HZ := 14.5
-const CORNER_R := 3.5
-const GOAL_HW := 2.6
-const GOAL_H := 2.3
-const GOAL_DEPTH := 1.6
+# Arena (inner faces of the boards) — enlarged pitch: 64 x 38 m
+const HX := 32.0
+const HZ := 19.0
+const CORNER_R := 4.0
+const GOAL_HW := 3.0
+const GOAL_H := 2.44
+const GOAL_DEPTH := 1.8
 const NET_TOP_DEPTH := 0.6     # roof of the net before it slopes down to the ground
 const POST_R := 0.08
-const BOX_DEPTH := 7.0      # penalty box depth from the goal line
-const BOX_HW := 7.5         # penalty box half width
+const BOX_DEPTH := 8.5      # penalty box depth from the goal line
+const BOX_HW := 9.0         # penalty box half width
 
 # Ball
 const BALL_R := 0.15
@@ -26,13 +26,13 @@ const BALL_ROLL_DECEL := 4.2
 const BALL_FLOOR_REST := 0.55
 const BALL_WALL_REST := 0.72
 const BALL_NET_REST := 0.15
-const BALL_MAX_SPEED := 34.0
+const BALL_MAX_SPEED := 36.0
 
 # Players
 const PLAYER_R := 0.42
 const PLAYER_ACCEL := 30.0
-const BASE_SPEED := 4.6
-const SPEED_PER_STAT := 0.19      # speed 5 -> 5.6 m/s, 10 -> 6.5, 15 -> 7.5, 20 -> 8.4
+const BASE_SPEED := 5.0
+const SPEED_PER_STAT := 0.21      # speed 5 -> 5.9 m/s, 10 -> 6.9, 15 -> 8.0, 20 -> 9.1
 const ACCEL_PER_STAT := 0.6
 const CARRY_SPEED_MUL := 0.84     # running with the ball is clearly slower than the pass
 const CONTROL_DIST := 0.72
@@ -55,10 +55,10 @@ const AERIAL_TIME := 0.6
 
 # Kicks
 const SHOT_MIN := 19.0
-const SHOT_MAX := 30.0
+const SHOT_MAX := 32.0
 const SHOT_CHARGE_TIME := 0.5
 const PASS_MIN := 11.0
-const PASS_MAX := 24.0
+const PASS_MAX := 26.0
 const LOB_SPEED_H := 13.0
 const LOB_ARRIVE_Y := 0.9      # a lob drops to chest height at the receiver
 const CHEST_MAX_Y := 1.55      # the intended receiver can control a dropping ball up to here
@@ -76,8 +76,8 @@ const KICKOFF_DELAY := 1.2
 const GOAL_PAUSE := 3.0
 const REPLAY_SECONDS := 5.0
 const SETPIECE_DELAY := 1.6
-const PENALTY_SPOT := 4.2
-const WALL_DIST := 4.0
+const PENALTY_SPOT := 5.0
+const WALL_DIST := 4.5
 
 # Player states
 enum { ST_RUN, ST_SLIDE, ST_RECOVER, ST_DOWN, ST_AERIAL, ST_DIVE, ST_KICK, ST_CELEBRATE, ST_HOLD }
