@@ -24,7 +24,8 @@ static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
 	var spread := true
 	var is_presser: bool = sim.presser[p.team] == p.index
 	var is_cover: bool = sim.cover[p.team] == p.index
-	var support_press := owner < 0 and sim.chase_rank(p) == 1 and p.pos.distance_to(bf) < 18.0
+	var supporting_own_pass := sim.pass_target >= 0 and (sim.players[sim.pass_target] as SimPlayer).team == p.team
+	var support_press := owner < 0 and not supporting_own_pass and sim.chase_rank(p) == 1 and p.pos.distance_to(bf) < 18.0
 	if team_has:
 		target = attack_spot(sim, p)
 	elif sim.pass_target == p.index and owner < 0:

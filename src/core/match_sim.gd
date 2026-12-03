@@ -1161,6 +1161,9 @@ func _resolve_player_ball_contact(previous_pos: Vector3) -> void:
 			continue
 		if p.index == ball.last_touch and p.touch_cd > 0.0:
 			continue
+		# The targeted player gets the existing chest-control path for a descending pass.
+		if p.index == pass_target and ball.vel.y < 0.0 and ball.pos.y <= C.PLAYER_CONTACT_HEIGHT + C.BALL_R and p.pos.distance_to(ball_flat()) <= C.AERIAL_REACH:
+			continue
 		if p.buf_action == C.ACT_AERIAL and p.can_act() and ball.pos.y >= C.AERIAL_MIN_Y and ball.pos.y <= C.AERIAL_MAX_Y and p.pos.distance_to(ball_flat()) <= C.AERIAL_REACH:
 			continue
 		var along := 0.0
@@ -1192,6 +1195,10 @@ func _resolve_player_ball_contact(previous_pos: Vector3) -> void:
 			hit_t = closest_t
 			contact = previous_pos.lerp(ball.pos, hit_t)
 		if contact.y < C.BALL_R - 0.02:
+			continue
+		var candidate_normal := Vector2(contact.x - p.pos.x, contact.z - p.pos.y).normalized()
+		var relative_horizontal := Vector2(ball.vel.x, ball.vel.z) - p.vel
+		if candidate_normal.length_squared() > 0.001 and relative_horizontal.dot(candidate_normal) > 0.05:
 			continue
 		var distance := contact.distance_squared_to(Vector3(p.pos.x, contact.y, p.pos.y))
 		if best == null or hit_t < best_t or (is_equal_approx(hit_t, best_t) and distance < best_distance):
@@ -1234,7 +1241,10 @@ func _resolve_player_ball_contact(previous_pos: Vector3) -> void:
 		if best_contact.y > 1.1 and ball.vel.y < 0.0:
 			ball.vel.y = 0.6
 		events.append({"type": "deflect", "by": best.index})
-	ball.pos = Vector3(best.pos.x + normal.x * (radius + 0.02), maxf(best_contact.y, C.BALL_R), best.pos.y + normal.y * (radius + 0.02))
+	var resolved_flat := best.pos + normal * (radius + 0.02)
+	resolved_flat.x = clampf(resolved_flat.x, -C.HX, C.HX)
+	resolved_flat.y = clampf(resolved_flat.y, -C.HZ, C.HZ)
+	ball.pos = Vector3(resolved_flat.x, maxf(best_contact.y, C.BALL_R), resolved_flat.y)
 	if ball.last_touch >= 0 and (players[ball.last_touch] as SimPlayer).team != best.team:
 		pass_from = -1
 	ball.last_touch = best.index
