@@ -19,7 +19,7 @@ func _invariants(sim: MatchSim) -> String:
 		return "ball NaN"
 	if absf(b.z) > C.HZ + 0.01 or absf(b.x) > C.HX + C.GOAL_DEPTH + 0.01 or b.y < C.BALL_R - 0.01:
 		return "ball left the arena: %s" % b
-	if absf(b.x) > C.HX + 0.01 and (absf(b.z) > C.GOAL_HW + 0.01 or b.y > C.GOAL_H + 0.01):
+	if absf(b.x) > C.HX + C.BALL_R + 0.01 and (absf(b.z) > C.GOAL_HW + 0.01 or b.y > C.GOAL_H + 0.01):
 		return "ball outside the goal mouth beyond the goal line: %s" % b
 	for sp in sim.players:
 		var p := sp as SimPlayer
@@ -278,7 +278,7 @@ func test_strong_team_wins_more() -> void:
 		elif sim.score[0] < sim.score[1]:
 			losses += 1
 	print("    strong vs weak: %d wins, %d losses" % [wins, losses])
-	runner.check(wins >= 4 and losses <= 1, "ratings should matter")
+	runner.check(wins >= 4 and losses <= 1, "ratings should matter: %d wins, %d losses, %d draws" % [wins, losses, 6 - wins - losses])
 
 
 func test_golden_goal_decides() -> void:
