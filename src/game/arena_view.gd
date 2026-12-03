@@ -1,7 +1,7 @@
 class_name ArenaView
 extends Node3D
-## Indoor arena: turf pitch (shader), LED boards and glass, goals with nets,
-## concrete stands with a crowd, roof light banks, lighting and post-processing.
+## Open-air night stadium: dark turf pitch, LED boards, goals with nets,
+## concrete stands, floodlights, a starry sky and post-processing.
 
 var crowd_mat: ShaderMaterial
 var near_stand: Node3D        # stand between the side cameras and the pitch
@@ -81,8 +81,8 @@ func _pitch() -> void:
 shader_type spatial;
 render_mode diffuse_burley;
 uniform sampler2D lines : filter_linear_mipmap_anisotropic;
-uniform vec3 grass_a : source_color = vec3(0.17, 0.33, 0.15);
-uniform vec3 grass_b : source_color = vec3(0.15, 0.29, 0.13);
+uniform vec3 grass_a : source_color = vec3(0.09, 0.28, 0.10);
+uniform vec3 grass_b : source_color = vec3(0.07, 0.22, 0.08);
 uniform vec2 size = vec2(40.0, 24.0);
 varying vec3 wpos;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -576,10 +576,11 @@ func _roof() -> void:
 
 
 func _lights() -> void:
+	# Cool, very subdued moonlight; the pitch is mainly lit by the stadium spots.
 	var key := DirectionalLight3D.new()
 	key.rotation = Vector3(deg_to_rad(-62), deg_to_rad(22), 0)
-	key.light_energy = 0.85
-	key.light_color = Color(1.0, 0.97, 0.92)
+	key.light_energy = 0.48
+	key.light_color = Color("9aadd8")
 	key.shadow_enabled = true
 	key.shadow_blur = 1.5
 	key.directional_shadow_max_distance = 80.0
@@ -587,17 +588,65 @@ func _lights() -> void:
 	add_child(key)
 	var fill := DirectionalLight3D.new()
 	fill.rotation = Vector3(deg_to_rad(-55), deg_to_rad(202), 0)
-	fill.light_energy = 0.3
-	fill.light_color = Color(0.85, 0.9, 1.0)
+	fill.light_energy = 0.20
+	fill.light_color = Color("7688b4")
 	add_child(fill)
+
+	# Four broad, shadowless floodlights keep the ball and players easy to read
+	# without the cost of a dense array of dynamic lights on mobile.
+	for sx: float in [-1.0, 1.0]:
+		for side: float in [-1.0, 1.0]:
+			var spot := SpotLight3D.new()
+			spot.light_color = Color("fff3df")
+			spot.light_energy = 20.0
+			spot.spot_range = 58.0
+			spot.spot_angle = 62.0
+			spot.shadow_enabled = false
+			spot.position = Vector3(sx * C.HX * 0.55, 16.0, side * (C.HZ + 4.0))
+			add_child(spot)
+			spot.look_at(Vector3(sx * C.HX * 0.10, 0.0, side * C.HZ * 0.12), Vector3.UP)
+
+	# A procedural, open night sky with scattered stars and a small moon.
+	var sky_shader := Shader.new()
+	sky_shader.code = """
+shader_type sky;
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+void sky() {
+	vec3 dir = normalize(EYEDIR);
+	float height = smoothstep(-0.22, 0.72, dir.y);
+	vec3 col = mix(vec3(0.018, 0.030, 0.065), vec3(0.002, 0.005, 0.018), height);
+	vec2 globe = vec2(atan(dir.x, dir.z), asin(clamp(dir.y, -1.0, 1.0)));
+	vec2 grid = globe * vec2(150.0, 75.0);
+	vec2 cell = floor(grid);
+	vec2 local = fract(grid);
+	float seed = hash(cell);
+	vec2 star_pos = vec2(hash(cell + vec2(11.3, 3.7)), hash(cell + vec2(37.1, 17.9)));
+	float star_shape = 1.0 - smoothstep(0.035, 0.13, length(local - star_pos));
+	float stars = star_shape * step(0.997, seed) * smoothstep(-0.08, 0.12, dir.y);
+	float twinkle = 0.8 + 0.2 * sin(TIME * 1.4 + seed * 6.28318);
+	col += stars * vec3(1.2, 1.35, 1.65) * twinkle;
+	vec3 moon_dir = normalize(vec3(-0.30, 0.76, 0.58));
+	float moon_dot = dot(dir, moon_dir);
+	float moon = smoothstep(0.9996875, 0.9998000, moon_dot);
+	float moon_glow = pow(max(moon_dot, 0.0), 180.0) * 0.16;
+	col += vec3(0.52, 0.63, 0.88) * moon_glow;
+	col += moon * vec3(0.92, 0.94, 1.0) * 0.9;
+	COLOR = col;
+}
+"""
+	var sky := Sky.new()
+	sky.sky_material = ShaderMaterial.new()
+	(sky.sky_material as ShaderMaterial).shader = sky_shader
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("07090c")
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("aab4c0")
-	env.ambient_light_energy = 0.32
+	env.ambient_light_color = Color("566582")
+	env.ambient_light_energy = 0.24
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.95
+	env.tonemap_exposure = 0.98
 	env.ssao_enabled = true
 	env.ssao_radius = 0.8
 	env.ssao_intensity = 1.4
@@ -606,13 +655,13 @@ func _lights() -> void:
 	env.glow_bloom = 0.02
 	env.glow_hdr_threshold = 1.2
 	if _low:
-		# phones: no SSAO, one shadow split at short range, lighter glow
+		# Phones: skip costly post-effects and directional shadows.
 		env.ssao_enabled = false
 		env.glow_enabled = false
 		key.shadow_enabled = false
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
-	env.adjustment_saturation = 0.92
+	env.adjustment_saturation = 0.95
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)

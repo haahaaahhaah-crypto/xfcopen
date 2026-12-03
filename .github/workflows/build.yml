@@ -48,7 +48,18 @@ jobs:
         run: godot --headless --import || true
 
       - name: Tests
-        run: godot --headless --script res://tests/run_tests.gd
+        run: |
+          set +e
+          godot --headless --script res://tests/run_tests.gd 2>&1 | tee "$RUNNER_TEMP/test-results.log"
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r line; do
+              case "$line" in
+                FAIL*|"  - "*|ERROR:*|"SCRIPT ERROR:"*) echo "::error::$line" ;;
+              esac
+            done < "$RUNNER_TEMP/test-results.log"
+            exit "$result"
+          fi
 
       - name: Export Linux and Windows
         run: |
@@ -107,6 +118,14 @@ jobs:
             build/OpenPitchbox-windows-x86_64.zip
             build/OpenPitchbox-android-arm64.apk
             build/SHA256SUMS.txt
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenPitchbox-Android-APK
+          path: build/OpenPitchbox-android-arm64.apk
+          if-no-files-found: error
+          compression-level: 0
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')

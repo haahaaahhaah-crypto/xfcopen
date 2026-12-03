@@ -18,7 +18,7 @@ func _ready() -> void:
 	t.add_theme_font_size_override("font_size", 72)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(t)
-	var sub := UiTheme.label("indoor six-a-side football", 22, UiTheme.MUTED)
+	var sub := UiTheme.label("six-a-side football under the lights", 22, UiTheme.MUTED)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(sub)
 	vb.add_child(Control.new())

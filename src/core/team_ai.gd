@@ -4,7 +4,7 @@ extends RefCounted
 ## Team shape: a block that slides with the ball, roles keep their lanes and depth,
 ## one player presses, one covers, the rest hold zones and mark runners inside them.
 
-const SPACING := 8.0         # wanted distance between team-mates in the shape
+const SPACING := 9.5         # wanted distance between team-mates in the shape (bigger pitch)
 
 
 static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
@@ -229,8 +229,8 @@ static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) ->
 	p.think_t = float(lvl["react"]) * sim.rng.randf_range(0.7, 1.3)
 	var rng := sim.rng
 	# shoot
-	var shoot_range := 9.5 + p.data.stat("sht") * 0.3
-	var angle_ok := absf(p.pos.y) < 8.0 or dist_goal < 9.0
+	var shoot_range := 11.0 + p.data.stat("sht") * 0.35
+	var angle_ok := absf(p.pos.y) < 9.5 or dist_goal < 10.0
 	if dist_goal < shoot_range and angle_ok:
 		var want := float(lvl["shoot"]) * (1.3 - dist_goal / shoot_range)
 		if pressure < 2.0:
