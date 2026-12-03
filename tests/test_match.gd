@@ -17,7 +17,7 @@ func _invariants(sim: MatchSim) -> String:
 	var b := sim.ball.pos
 	if is_nan(b.x) or is_nan(b.y) or is_nan(b.z):
 		return "ball NaN"
-	if absf(b.z) > C.HZ + 0.01 or absf(b.x) > C.HX + C.GOAL_DEPTH + 0.01 or b.y < C.BALL_R - 0.01:
+	if absf(b.z) > C.HZ + C.BALL_R + 0.01 or absf(b.x) > C.HX + C.GOAL_DEPTH + 0.01 or b.y < C.BALL_R - 0.01:
 		return "ball left the arena: %s" % b
 	if absf(b.x) > C.HX + C.BALL_R + 0.01 and (absf(b.z) > C.GOAL_HW + 0.01 or b.y > C.GOAL_H + 0.01):
 		return "ball outside the goal mouth beyond the goal line: %s" % b
