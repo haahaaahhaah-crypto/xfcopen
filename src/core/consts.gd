@@ -38,6 +38,7 @@ const BALL_MAX_SPEED := 38.0
 
 # Players
 const PLAYER_R := 0.42
+const PLAYER_BODY_R := 0.34       # physical body radius; PLAYER_R also reserves movement space
 const PLAYER_ACCEL := 30.0
 const BASE_SPEED := 5.0
 const SPEED_PER_STAT := 0.21      # speed 5 -> 6.1 m/s, 10 -> 7.1, 15 -> 8.2, 20 -> 9.2

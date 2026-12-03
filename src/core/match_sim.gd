@@ -1149,7 +1149,7 @@ func _resolve_player_ball_contact(previous_pos: Vector3) -> void:
 	var segment := finish - start
 	var segment_length := segment.length()
 	var direction := segment / segment_length if segment_length > 0.0001 else Vector2.ZERO
-	var radius := C.PLAYER_R + C.BALL_R
+	var radius := C.PLAYER_BODY_R + C.BALL_R
 	var best: SimPlayer = null
 	var best_t := INF
 	var best_distance := INF
