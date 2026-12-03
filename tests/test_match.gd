@@ -157,7 +157,7 @@ func test_balance_over_seeds() -> void:
 			draws += 1
 	var avg := float(total_goals) / n
 	print("    avg goals %.2f, shots %.1f, saves %.1f, draws %d/%d" % [avg, float(total_shots) / n, float(total_saves) / n, draws, n])
-	runner.check(avg >= 1.0 and avg <= 9.0, "2-minute matches should average 1..9 goals, got %.2f" % avg)
+	runner.check(avg >= 1.0 and avg <= 9.0, "2-minute matches should average 1..9 goals, got %.2f (%d goals, %d shots, %d saves)" % [avg, total_goals, total_shots, total_saves])
 	runner.check(total_saves > 0, "keepers should save something")
 
 
