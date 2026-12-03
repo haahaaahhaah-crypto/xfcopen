@@ -1238,8 +1238,6 @@ func _resolve_player_ball_contact(previous_pos: Vector3) -> void:
 			horizontal = normal * 1.6
 		ball.vel.x = horizontal.x
 		ball.vel.z = horizontal.y
-		if best_contact.y > 1.1 and ball.vel.y < 0.0:
-			ball.vel.y = 0.6
 		events.append({"type": "deflect", "by": best.index})
 	var resolved_flat := best.pos + normal * (radius + 0.02)
 	resolved_flat.x = clampf(resolved_flat.x, -C.HX, C.HX)

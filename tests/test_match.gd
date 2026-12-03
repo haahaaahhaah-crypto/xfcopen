@@ -776,6 +776,7 @@ func test_fast_ball_hits_outfield_body_instead_of_tunneling() -> void:
 	sim.ball.step(0.1, Callable(sim, "_resolve_player_ball_contact"))
 	runner.check(sim.ball.last_touch == defender.index, "swept body collision records the defender's touch")
 	runner.check(sim.ball.vel.x < 0.0 and sim.ball.pos.x < 0.0, "fast chest-high shot rebounds instead of crossing the player")
+	runner.check(sim.ball.vel.y < 0.0, "horizontal body contact does not relaunch the ball into the air")
 
 
 func test_keeper_body_shots_can_beat_him() -> void:
