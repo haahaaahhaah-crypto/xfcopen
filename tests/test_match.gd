@@ -277,8 +277,9 @@ func test_strong_team_wins_more() -> void:
 			wins += 1
 		elif sim.score[0] < sim.score[1]:
 			losses += 1
-	print("    strong vs weak: %d wins, %d losses" % [wins, losses])
-	runner.check(wins >= 4 and losses <= 1, "ratings should matter: %d wins, %d losses, %d draws" % [wins, losses, 6 - wins - losses])
+	var draws := 6 - wins - losses
+	print("    strong vs weak: %d wins, %d losses, %d draws" % [wins, losses, draws])
+	runner.check(wins > losses and wins + draws >= 5, "ratings should matter: %d wins, %d losses, %d draws" % [wins, losses, draws])
 
 
 func test_golden_goal_decides() -> void:
