@@ -33,6 +33,8 @@ var sp_penalty := false
 var sp_taker := -1
 var penalty_lock := false      # during a penalty only taker and keeper move until the kick
 var throw_in_pending := false  # throw-in taker must release the ball before play continues
+var corner_pending := false    # corner taker may choose a short pass or charged cross
+var sp_anchor := Vector2.ZERO  # original restart spot (thrower may adjust along the touchline)
 var humans: Array = []         # [{id, team, player, input, switch_cd}]
 var events: Array = []         # cleared every tick: [{type: String, ...}]
 var tick_n: int = 0
@@ -84,6 +86,8 @@ func setup(t0: TeamData, t1: TeamData, opts: Dictionary = {}) -> void:
 	cards.clear()
 	penalty_lock = false
 	throw_in_pending = false
+	corner_pending = false
+	sp_anchor = Vector2.ZERO
 	sp_type = C.RESTART_FREE_KICK
 	sp_taker = -1
 	players.clear()
@@ -184,6 +188,9 @@ func start_kickoff(team: int) -> void:
 	kickoff_team = team
 	phase = C.PH_KICKOFF
 	phase_t = C.KICKOFF_DELAY
+	throw_in_pending = false
+	corner_pending = false
+	sp_taker = -1
 	ball.reset(Vector2.ZERO)
 	pass_target = -1
 	pass_from = -1
@@ -463,17 +470,22 @@ func chase_rank(p: SimPlayer) -> int:
 	return chase_order[p.team].find(p.index)
 
 
+func _control_radius(p: SimPlayer) -> float:
+	return C.CONTROL_DIST + (C.HUMAN_CONTROL_ASSIST if p.human >= 0 else 0.0)
+
+
 func intercept_time(p: SimPlayer) -> float:
 	if ball.owner >= 0:
 		return p.pos.distance_to(ball_flat()) / p.max_speed()
 	var sp := p.max_speed()
 	var top := _reach_y(p)
+	var control := _control_radius(p)
 	for k in ball_path.size():
 		var t := (k + 1) * PATH_DT
 		var bp := ball_path[k]
 		if bp.y > top:
 			continue
-		if Vector2(bp.x, bp.z).distance_to(p.pos) <= sp * t + C.CONTROL_DIST:
+		if Vector2(bp.x, bp.z).distance_to(p.pos) <= sp * t + control:
 			return t
 	return PATH_N * PATH_DT + p.pos.distance_to(ball_flat()) / sp
 
@@ -497,7 +509,7 @@ func intercept_point(p: SimPlayer) -> Vector2:
 		if bp.y > top:
 			continue
 		var f := Vector2(bp.x, bp.z)
-		if f.distance_to(p.pos) <= sp * t + C.CONTROL_DIST:
+		if f.distance_to(p.pos) <= sp * t + _control_radius(p):
 			return f
 	if ball_path.size() > 0:
 		var last := ball_path[ball_path.size() - 1]
@@ -506,6 +518,34 @@ func intercept_point(p: SimPlayer) -> Vector2:
 
 
 # ------------------------------------------------------------------ humans
+
+func _shot_height_mode(inp: InputFrame) -> int:
+	if inp.lob_held:
+		return 1
+	if inp.pass_held:
+		return -1
+	return 0
+
+
+func _assisted_human_move(p: SimPlayer, move: Vector2) -> Vector2:
+	## A small chase magnet corrects a near-ball run without overriding an opposite stick.
+	if ball.owner >= 0:
+		return move
+	var to_ball := intercept_point(p) - p.pos
+	var distance := to_ball.length()
+	if distance < 0.05 or distance > C.HUMAN_CHASE_ASSIST_DIST:
+		return move
+	var chase := to_ball / distance
+	if move.length() < 0.12:
+		return chase * 0.7 if distance <= C.HUMAN_CHASE_AUTO_DIST else Vector2.ZERO
+	var input_dir := move.normalized()
+	var alignment := input_dir.dot(chase)
+	if alignment < -0.15:
+		return move
+	var strength := clampf((C.HUMAN_CHASE_ASSIST_DIST - distance) / C.HUMAN_CHASE_ASSIST_DIST, 0.0, 1.0) * 0.45
+	strength *= 1.0 - maxf(alignment, 0.0) * 0.35
+	return input_dir.lerp(chase, strength).normalized() * move.length()
+
 
 func _human_control(h: Dictionary, dt: float) -> void:
 	var idx: int = h["player"]
@@ -519,14 +559,46 @@ func _human_control(h: Dictionary, dt: float) -> void:
 	var has_ball := ball.owner == p.index
 	var mv := inp.move.limit_length(1.0)
 	if throw_in_pending and has_ball and p.index == sp_taker:
-		p.steer(Vector2.ZERO, dt)
+		p.vel = Vector2.ZERO
+		var along_line := clampf(mv.x, -1.0, 1.0)
+		sp_spot.x = clampf(sp_spot.x + along_line * 2.0 * dt, maxf(-C.HX + 1.0, sp_anchor.x - 2.0), minf(C.HX - 1.0, sp_anchor.x + 2.0))
+		p.pos = Vector2(sp_spot.x, signf(sp_spot.y) * (C.HZ - C.PLAYER_R))
 		if inp.pass_pressed or inp.lob_pressed:
 			take_throw_in(p, inp.lob_pressed, mv)
 		return
+	if corner_pending and has_ball and p.index == sp_taker:
+		p.steer(Vector2.ZERO, dt)
+		if p.charge_t >= 0.0:
+			if inp.lob_held:
+				p.charge_t += dt
+			if not inp.lob_held or p.charge_t >= C.SETPIECE_CHARGE_TIME:
+				var power := minf(p.charge_t / C.SETPIECE_CHARGE_TIME, 1.0)
+				take_corner(p, true, mv, power)
+				p.charge_t = -1.0
+			return
+		if inp.pass_pressed:
+			take_corner(p, false, mv)
+		elif inp.lob_pressed:
+			p.charge_t = 0.0
+		return
+	var movement := _assisted_human_move(p, mv) if not has_ball and ball.owner < 0 else mv
 	var mul := C.CARRY_SPEED_MUL if has_ball else 1.0
-	p.steer(mv * p.max_speed() * mul, dt)
+	p.steer(movement * p.max_speed() * mul, dt)
 	var dir := mv.normalized() if mv.length() > 0.2 else p.facing
 	if has_ball:
+		if inp.shoot_pressed and p.charge_t < 0.0:
+			p.charge_t = 0.0
+			p.charge_height = _shot_height_mode(inp)
+		if p.charge_t >= 0.0 and ball.owner == p.index:
+			if inp.lob_held:
+				p.charge_height = 1
+			elif inp.pass_held:
+				p.charge_height = -1
+			p.charge_t += dt
+			if not inp.shoot_held or p.charge_t >= C.SHOT_CHARGE_TIME:
+				shoot(p, mv, minf(p.charge_t / C.SHOT_CHARGE_TIME, 1.0), 999.0, false, p.charge_height)
+				p.charge_t = -1.0
+			return
 		if inp.pass_pressed:
 			var t := choose_pass_target(p, dir)
 			if t >= 0:
@@ -541,13 +613,6 @@ func _human_control(h: Dictionary, dt: float) -> void:
 				lob_to(p, p.pos + dir * 28.0, -1)
 		elif inp.aerial_pressed:
 			flick_up(p, dir)
-		elif inp.shoot_pressed:
-			p.charge_t = 0.0
-		if p.charge_t >= 0.0 and ball.owner == p.index:
-			p.charge_t += dt
-			if not inp.shoot_held or p.charge_t >= C.SHOT_CHARGE_TIME:
-				shoot(p, mv, minf(p.charge_t / C.SHOT_CHARGE_TIME, 1.0))
-				p.charge_t = -1.0
 		return
 	p.charge_t = -1.0
 	var bf := ball_flat()
@@ -565,6 +630,7 @@ func _human_control(h: Dictionary, dt: float) -> void:
 	elif inp.shoot_pressed:
 		if incoming and not opp_has:
 			p.buffer(C.ACT_SHOOT, mv)
+			p.buf_height = _shot_height_mode(inp)
 		elif not (ball.owner >= 0 and not opp_has):
 			start_slide(p, dir)
 	elif inp.pass_pressed:
@@ -630,26 +696,30 @@ func _auto_switch() -> void:
 # ------------------------------------------------------------------ actions
 
 func take_throw_in(p: SimPlayer, high: bool = false, hint: Vector2 = Vector2.ZERO) -> void:
-	## Restarts a touchline out with a legal two-handed arc to a team-mate.
+	## PASS chooses a close option; LOB aims for a more distant receiver.
 	if not throw_in_pending or p.index != sp_taker or ball.owner != p.index:
 		return
+	var inward := Vector2(0.0, -signf(sp_spot.y))
 	var dir := hint.normalized() if hint.length() > 0.2 else p.facing
-	var receiver := choose_pass_target(p, dir, true)
+	if dir.dot(inward) < -0.2:
+		dir = (dir + inward * 1.5).normalized()
+	var receiver := choose_pass_target(p, dir, high)
 	var at: Vector2
 	if receiver >= 0:
 		var q := players[receiver] as SimPlayer
-		var lead := p.pos.distance_to(q.pos) / 16.0
+		var lead := p.pos.distance_to(q.pos) / (13.0 if high else 16.0)
 		at = q.pos + q.vel * lead * 0.6
 	else:
-		at = p.pos + Vector2(attack_dir(p.team) * 18.0, -signf(p.pos.y) * 4.0)
+		var fallback_dir := (dir + inward).normalized()
+		at = sp_spot + fallback_dir * (24.0 if high else 9.0) + Vector2(attack_dir(p.team) * (5.0 if high else 0.0), 0.0)
 	at.x = clampf(at.x, -C.HX + 1.0, C.HX - 1.0)
 	at.y = clampf(at.y, -C.HZ + 1.0, C.HZ - 1.0)
-	var launch := sp_spot + dir * 0.45
+	var launch := sp_spot + inward * 0.45
 	launch.x = clampf(launch.x, -C.HX + 0.5, C.HX - 0.5)
 	launch.y = clampf(launch.y, -C.HZ + 0.5, C.HZ - 0.5)
 	var delta := at - launch
 	var dist := maxf(delta.length(), 1.0)
-	var flight := clampf(dist / (14.0 if high else 16.0), 0.4, 1.35)
+	var flight := clampf(dist / (14.0 if high else 16.0), 0.75, 1.35)
 	var speed := dist / flight
 	var vy := (0.7 - 1.8 + 0.5 * C.GRAVITY * flight * flight) / flight
 	vy = clampf(vy, 2.4, 7.5)
@@ -668,8 +738,70 @@ func take_throw_in(p: SimPlayer, high: bool = false, hint: Vector2 = Vector2.ZER
 	pass_from = -1
 	pass_t = flight + 1.0
 	shot_live = false
-	events.append({"type": "kick", "kind": "throw_in", "power": ball.vel.length(), "by": p.index})
+	events.append({"type": "kick", "kind": "throw_in_long" if high else "throw_in_short", "power": ball.vel.length(), "by": p.index})
 	events.append({"type": "throw_in_taken", "by": p.index})
+
+
+func take_corner(p: SimPlayer, high: bool = true, hint: Vector2 = Vector2.ZERO, power01: float = 0.65) -> void:
+	## A short corner is a ground pass; a charged LOB delivers an aimed cross into the box.
+	if not corner_pending or sp_type != C.RESTART_CORNER or p.index != sp_taker or ball.owner != p.index:
+		return
+	if not high:
+		var receiver := choose_pass_target(p, hint, false) if hint.length() > 0.2 else choose_pass_target(p, Vector2.ZERO, false)
+		if receiver < 0:
+			receiver = choose_pass_target(p, Vector2.ZERO, false)
+		corner_pending = false
+		if receiver >= 0:
+			pass_to(p, players[receiver])
+		else:
+			var inward := Vector2(-attack_dir(p.team), -signf(sp_spot.y)).normalized()
+			kick(p, C.v3(inward * 11.0, 0.35), "corner_short")
+			events.append({"type": "corner_short", "by": p.index})
+		return
+	var dirx := attack_dir(p.team)
+	var goal := goal_pos(p.team)
+	var target := Vector2(goal.x - dirx * 7.5, signf(sp_spot.y) * (C.GOAL_HW + 1.3))
+	if hint.length() > 0.2:
+		var aimed := sp_spot + hint.normalized() * 32.0
+		var x_a := goal.x - dirx * (C.BOX_DEPTH - 0.5)
+		var x_b := goal.x - dirx * 3.0
+		target.x = clampf(aimed.x, minf(x_a, x_b), maxf(x_a, x_b))
+		target.y = clampf(aimed.y, -C.BOX_HW + 1.0, C.BOX_HW - 1.0)
+	var launch := sp_spot + Vector2(-dirx, -signf(sp_spot.y)).normalized() * 0.4
+	var delta := target - launch
+	var dist := maxf(delta.length(), 1.0)
+	var power := clampf(power01, 0.0, 1.0)
+	var planned_speed := lerpf(17.0, 25.0, power)
+	var flight := clampf(dist / planned_speed, 0.9, 1.8)
+	var horizontal_speed := dist / flight * (1.0 + C.BALL_AIR_DRAG * flight * 0.5)
+	var target_height := 1.45 + power * 0.25
+	var vy := (target_height - ball.pos.y + 0.5 * C.GRAVITY * flight * flight) / flight
+	var sigma := lerpf(7.0, 2.0, C.stat01(p.data.stat("pas")))
+	var shot_dir := _noise_dir(delta.normalized(), sigma)
+	var receiver := _nearest_corner_receiver(p, target)
+	corner_pending = false
+	kick(p, Vector3(shot_dir.x * horizontal_speed, vy, shot_dir.y * horizontal_speed), "corner_cross")
+	pass_target = receiver
+	pass_from = p.index
+	pass_t = flight + 1.5
+	events.append({"type": "corner_cross", "by": p.index, "target": target, "power": power})
+
+
+func _nearest_corner_receiver(taker: SimPlayer, target: Vector2) -> int:
+	var best := -1
+	var best_score := INF
+	for so in team_players(taker.team, true):
+		var p := so as SimPlayer
+		if p.index == taker.index or p.state == C.ST_DOWN or p.state == C.ST_RECOVER:
+			continue
+		var score := p.pos.distance_to(target)
+		var goal := goal_pos(taker.team)
+		if absf(p.pos.x - goal.x) < C.BOX_DEPTH and absf(p.pos.y) < C.BOX_HW:
+			score -= 5.0
+		if score < best_score:
+			best_score = score
+			best = p.index
+	return best
 
 
 var _instant_kick := false     # first-time actions skip the wind-up
@@ -715,23 +847,32 @@ func _noise_dir(d: Vector2, sigma_deg: float) -> Vector2:
 	return d.rotated(deg_to_rad(rng.randfn(0.0, sigma_deg)))
 
 
-func shoot(p: SimPlayer, hint: Vector2, power01: float, aim_z: float = 999.0, first_time: bool = false) -> void:
+func shoot(p: SimPlayer, hint: Vector2, power01: float, aim_z: float = 999.0, first_time: bool = false, height_mode: int = 0) -> void:
+	## Horizontal aim follows the stick to a point inside the goal; automatic aim chooses
+	## the side away from the keeper. PASS+SHOOT is driven, LOB+SHOOT adds loft.
 	var g := goal_pos(p.team)
 	var from := ball_flat()
 	if aim_z > 100.0:
-		if hint.length() > 0.3 and absf(hint.normalized().y) > 0.3:
-			aim_z = clampf(hint.normalized().y * 1.5, -1.0, 1.0) * (C.GOAL_HW - 0.4)
+		var aimed := hint.normalized() if hint.length() > 0.3 else Vector2.ZERO
+		var forward := aimed.x * attack_dir(p.team)
+		if absf(aimed.y) > 0.2:
+			if forward > 0.15:
+				aim_z = from.y + aimed.y / forward * absf(g.x - from.x)
+			else:
+				aim_z = from.y + signf(aimed.y) * (C.GOAL_HW - 0.45)
 		else:
 			var gk := keeper(1 - p.team)
 			var side := -signf(gk.pos.y - from.y * 0.3)
 			if side == 0.0:
 				side = 1.0 if rng.randf() < 0.5 else -1.0
 			aim_z = side * C.GOAL_HW * 0.7
+	aim_z = clampf(aim_z, -C.GOAL_HW + 0.4, C.GOAL_HW - 0.4)
 	var target := Vector2(g.x, aim_z)
 	var d := target - from
-	var dist := d.length()
+	var dist := maxf(d.length(), 0.1)
 	var s01 := C.stat01(p.data.stat("sht"))
-	var speed := lerpf(C.SHOT_MIN, C.SHOT_MAX, s01 * 0.55 + power01 * 0.45)
+	var power := clampf(power01, 0.0, 1.0)
+	var speed := lerpf(C.SHOT_MIN, C.SHOT_MAX, s01 * 0.55 + power * 0.45)
 	var sigma := lerpf(7.0, 2.0, s01) * (1.0 + dist / 30.0)
 	if p.human < 0:
 		sigma *= level(p.team)["aim"]
@@ -739,10 +880,15 @@ func shoot(p: SimPlayer, hint: Vector2, power01: float, aim_z: float = 999.0, fi
 		sigma *= 1.15
 		speed *= 1.05
 	var dir := _noise_dir(d.normalized(), sigma)
-	var t := dist / speed
-	var h := rng.randf_range(0.25, 1.9)
-	var vy := (h - ball.pos.y + 0.5 * C.GRAVITY * t * t) / maxf(t, 0.05)
-	vy += rng.randfn(0.0, lerpf(1.2, 0.3, s01))
+	var flight := dist / speed
+	var vy: float
+	if height_mode < 0:
+		vy = -0.35
+	else:
+		var target_height := 1.55 + power * 0.35 if height_mode > 0 else rng.randf_range(0.35, 1.35) + power * 0.25
+		vy = (target_height - ball.pos.y + 0.5 * C.GRAVITY * flight * flight) / maxf(flight, 0.05)
+		var vertical_error := lerpf(0.85, 0.22, s01) if height_mode == 0 else lerpf(0.28, 0.08, s01)
+		vy += rng.randfn(0.0, vertical_error)
 	kick(p, Vector3(dir.x * speed, vy, dir.y * speed), "shot")
 	_register_shot(p)
 
@@ -820,24 +966,38 @@ func _start_aerial_anim(p: SimPlayer, dir: Vector2) -> void:
 
 
 func choose_pass_target(p: SimPlayer, dir: Vector2, prefer_forward: bool = false) -> int:
+	## Ground passes favour close, safe options. Lobs instead select a player far enough
+	## away to make the loft useful, with a bonus for forward progress and an open lane.
 	var best := -1
 	var best_s := -INF
 	var dirx := attack_dir(p.team)
 	for sq in team_players(p.team):
 		var q := sq as SimPlayer
-		if q.index == p.index:
+		if q.index == p.index or q.state == C.ST_DOWN:
 			continue
 		var to := q.pos - p.pos
 		var dist := to.length()
 		if dist < 2.0:
 			continue
-		var align := to.normalized().dot(dir.normalized()) if dir.length() > 0.1 else 0.0
-		if dir.length() > 0.1 and align < 0.2:
+		if prefer_forward:
+			if dist < C.LOB_TARGET_MIN or dist > C.LOB_TARGET_MAX:
+				continue
+		elif dist > C.PASS_SHORT_MAX:
 			continue
+		var align := to.normalized().dot(dir.normalized()) if dir.length() > 0.1 else 0.0
 		if q.is_gk() and align < 0.85:
 			continue
-		var s := align * 3.0 + _lane_open(p.pos, q.pos, p.team) * 0.45 - dist * 0.05
-		s += to.x * dirx * (0.08 if prefer_forward else 0.03)
+		var lane := _lane_open(p.pos, q.pos, p.team)
+		var progress := to.x * dirx
+		var s: float
+		if prefer_forward:
+			s = align * 2.2 + lane * 0.5 - absf(dist - 30.0) * 0.045 + clampf(progress, -12.0, 36.0) * 0.06
+		else:
+			s = align * 2.0 + lane * 0.4 - absf(dist - 9.0) * 0.16 + clampf(progress, -12.0, 12.0) * 0.025
+		if q.state == C.ST_DOWN or q.state == C.ST_RECOVER:
+			s -= 1.0
+		if q.is_gk():
+			s -= 0.4
 		if s > best_s:
 			best_s = s
 			best = q.index
@@ -996,7 +1156,7 @@ func _acquire() -> void:
 		if ball.pos.y > max_y:
 			continue
 		var d := p.pos.distance_to(bf)
-		if d < C.CONTROL_DIST and d < bd:
+		if d < _control_radius(p) and d < bd:
 			bd = d
 			best = p
 	if best == null:
@@ -1032,7 +1192,7 @@ func _first_time(p: SimPlayer) -> bool:
 	## Buffered first-time action (pressed before the ball arrived). Returns true if used.
 	if p.buf_action == C.ACT_SHOOT:
 		ball.owner = p.index
-		shoot(p, p.buf_dir, 0.75, 999.0, true)
+		shoot(p, p.buf_dir, 0.75, 999.0, true, p.buf_height)
 		return true
 	if p.buf_action == C.ACT_PASS:
 		var t := choose_pass_target(p, p.buf_dir)
@@ -1203,8 +1363,10 @@ func start_restart(team: int, spot: Vector2, restart: int) -> void:
 	sp_type = restart
 	sp_penalty = restart == C.RESTART_PENALTY
 	sp_spot = spot
+	sp_anchor = spot
 	penalty_lock = false
 	throw_in_pending = false
+	corner_pending = restart == C.RESTART_CORNER
 	pass_target = -1
 	pass_from = -1
 	shot_live = false
@@ -1222,10 +1384,22 @@ func start_restart(team: int, spot: Vector2, restart: int) -> void:
 		spot.x = clampf(spot.x, -C.HX + 1.0, C.HX - 1.0)
 		spot.y = clampf(spot.y, -C.HZ + 1.0, C.HZ - 1.0)
 	sp_spot = spot
+	sp_anchor = spot
 	ball.reset(spot)
 	var to_goal := (goal_pos(team) - spot).normalized()
 	var taker := _nearest_free_outfield_any(team, spot)
 	sp_taker = taker.index if taker else -1
+	var short_corner_option := -1
+	if restart == C.RESTART_CORNER:
+		var option_distance := INF
+		for so in team_players(team, true):
+			var q := so as SimPlayer
+			if q.state == C.ST_DOWN or (taker != null and q.index == taker.index):
+				continue
+			var d := q.pos.distance_to(spot)
+			if d < option_distance:
+				option_distance = d
+				short_corner_option = q.index
 	var box_x := dirx * (C.HX - C.BOX_DEPTH - 1.0)
 	var opponent_distance := C.THROW_IN_DISTANCE if restart == C.RESTART_THROW_IN else C.WALL_DIST
 	for so in players:
@@ -1248,6 +1422,21 @@ func start_restart(team: int, spot: Vector2, restart: int) -> void:
 			p.steal_guard = 1.2
 			p.think_t = 0.0 if restart == C.RESTART_THROW_IN else 0.5
 			p.set_state(C.ST_RUN, 0.0)
+			continue
+		if restart == C.RESTART_CORNER and p.team == team and not p.is_gk():
+			if p.index == short_corner_option:
+				p.pos = spot + Vector2(-dirx * 6.0, -signf(spot.y) * 5.0)
+			else:
+				var formation_slot: Array = teams[team].slots()[p.slot - 1]
+				var runner_depth := 14.0
+				if p.role == "FWD":
+					runner_depth = 6.0 + float(p.slot % 3) * 1.5
+				elif p.role == "MID":
+					runner_depth = 10.0 + float(p.slot % 3) * 1.5
+				var runner_width := clampf(float(formation_slot[2]) * 17.0, -C.BOX_HW + 1.0, C.BOX_HW - 1.0)
+				p.pos = Vector2(goal_pos(team).x - dirx * runner_depth, runner_width)
+			p.facing = (goal_pos(team) - p.pos).normalized()
+			_clamp_player(p)
 			continue
 		if sp_penalty:
 			if p.is_gk() and p.team != team:
@@ -1436,10 +1625,8 @@ func _keeper_ai(p: SimPlayer, dt: float) -> void:
 
 
 func _keeper_saves() -> void:
-	## A keeper gets one try per touch, decided when the ball first comes within reach.
-	## The decision uses the ball's closest approach to his body over the next moment,
-	## not its current distance: a ball flying at the keeper's body is always stopped
-	## (caught or parried), only balls passing beside him at the edge of his reach can beat him.
+	## One probabilistic attempt per ball touch. Even a shot through the keeper's body
+	## can beat him; keeper skill, speed, height and reach still influence the odds.
 	if ball.owner >= 0:
 		return
 	for t in 2:
@@ -1458,35 +1645,41 @@ func _keeper_saves() -> void:
 		var g := own_goal(t)
 		if absf(p.pos.x - g.x) > C.BOX_DEPTH + 0.5:
 			continue
-		var speed := ball.vel.length()
-		var k01 := C.stat01(p.data.stat("kep"))
-		var toward_goal := ball.vel.x * signf(g.x) > 2.0
-		if speed < 9.0 or not toward_goal and speed < 16.0:
-			_catch(p)
-			continue
 		if p.gk_tried_shot == touch_id:
 			continue
 		p.gk_tried_shot = touch_id
+		var speed := ball.vel.length()
+		var k01 := C.stat01(p.data.stat("kep"))
+		var toward_goal := ball.vel.x * signf(g.x) > 2.0
+		var easy_ball := speed < 9.0 or (not toward_goal and speed < 16.0)
 		# closest approach of the ball to the keeper over the next 0.15 s
 		var v2 := Vector2(ball.vel.x, ball.vel.z)
 		var ahead := bf + v2 * 0.15
 		var closest := Geometry2D.get_closest_point_to_segment(p.pos, bf, ahead).distance_to(p.pos)
-		var body := 0.5 if not diving else 0.75     # a diving keeper covers more with his body
+		var body := 0.5 if not diving else 0.75
 		var chance: float
-		if closest < body and ball.pos.y < 2.0:
-			chance = 1.0
+		if easy_ball:
+			chance = 0.72 + k01 * 0.16
+		elif closest < body and ball.pos.y < 2.0:
+			chance = 0.70 + k01 * 0.15 - maxf(0.0, speed - 18.0) * 0.012
+			if diving:
+				chance += 0.05
 		else:
 			var edge := clampf((closest - body) / maxf(reach - body, 0.1), 0.0, 1.0)
 			chance = 0.66 + k01 * 0.25 - (speed - 20.0) * 0.025 - edge * 0.6
-			if p.human < 0:
-				chance += float(level(t)["gk"])
-			chance = clampf(chance, 0.05, 0.95)
+		if p.human < 0:
+			chance += float(level(t)["gk"])
+		chance = clampf(chance, 0.05, 0.92)
 		if rng.randf() < chance:
-			stats[t]["saves"] += 1
-			pstats[p.index]["saves"] += 1
-			if shot_live and shot_by >= 0 and (players[shot_by] as SimPlayer).team != t:
+			var on_target := shot_live and shot_by >= 0 and (players[shot_by] as SimPlayer).team != t
+			if on_target:
+				stats[t]["saves"] += 1
+				pstats[p.index]["saves"] += 1
 				stats[1 - t]["on_target"] += 1
-			if speed < 14.0 + p.data.stat("kep") * 0.45 and closest < 1.0:
+			var catch_limit := 10.0 + p.data.stat("kep") * 0.3
+			var catch_chance := 0.55 + k01 * 0.3
+			var catch_reach := 0.8 if not diving else 0.95
+			if speed < catch_limit and closest < catch_reach and rng.randf() < catch_chance:
 				_catch(p)
 				events.append({"type": "save", "by": p.index, "catch": true})
 			else:
@@ -1502,7 +1695,7 @@ func _keeper_saves() -> void:
 				shot_live = false
 				events.append({"type": "save", "by": p.index, "catch": false})
 		else:
-			# beaten: the dive is late, so the body does not end up on the ball's line
+			# Beaten: the dive is late, so the ball may pass the keeper's body.
 			p.vel *= 0.35
 			p.touch_cd = 0.35
 			events.append({"type": "miss_save", "by": p.index})

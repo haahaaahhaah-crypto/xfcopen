@@ -25,8 +25,10 @@ var buf_action: int = C.ACT_NONE
 var buf_t: float = 0.0
 var buf_dir := Vector2.ZERO
 
-# Shot charge (human hold)
+# Shot / set-piece charge (human hold)
 var charge_t: float = -1.0
+var charge_height: int = 0     # -1 = driven low, 0 = normal, 1 = high
+var buf_height: int = 0        # shot height for a buffered first-time finish
 
 # AI memory
 var think_t: float = 0.0

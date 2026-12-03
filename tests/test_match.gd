@@ -59,6 +59,27 @@ func test_match_has_eleven_active_players_per_team() -> void:
 		runner.check(keepers == 1, "team %d should field one goalkeeper" % team)
 
 
+func test_433_holding_has_a_deep_anchor_midfielder() -> void:
+	var pair := TeamFactory.quick_pair(32)
+	var home := pair[0] as TeamData
+	home.formation = "4-3-3 Holding"
+	var counts := {"DEF": 0, "MID": 0, "FWD": 0}
+	var anchor := []
+	for slot in home.slots():
+		counts[slot[0]] += 1
+		if slot[0] == "MID" and float(slot[1]) < -0.35:
+			anchor = slot
+	runner.check(TeamData.FORMATION_ORDER.has("4-3-3 Holding"), "holding 4-3-3 is selectable")
+	runner.check(counts["DEF"] == 4 and counts["MID"] == 3 and counts["FWD"] == 3, "holding formation has a 4-3-3 shape")
+	runner.check(not anchor.is_empty() and is_equal_approx(float(anchor[1]), -0.48) and is_zero_approx(float(anchor[2])), "one midfielder anchors centrally behind the two CMs")
+	var sim := MatchSim.new()
+	sim.setup(home, pair[1], {"seed": 32})
+	var dm := sim.players[5] as SimPlayer
+	var spot := sim.formation_spot(dm, false)
+	runner.check(is_equal_approx(spot.x, -0.48 * C.HX) and is_zero_approx(spot.y), "the DM slot maps to the correct full-pitch position")
+	runner.check((TeamData.from_dict(home.to_dict()) as TeamData).formation == "4-3-3 Holding", "holding formation survives save data")
+
+
 func test_pitch_texture_draws_goal_and_penalty_areas() -> void:
 	var img := ArenaView.new()._line_image()
 	runner.check(img.get_width() == 1920 and img.get_height() == 1312, "line texture scales to the regulation pitch")
@@ -197,6 +218,221 @@ func test_throw_in_restart_and_release() -> void:
 	sim.take_throw_in(taker, true)
 	runner.check(not sim.throw_in_pending and sim.ball.owner < 0, "throw puts the ball back in play")
 	runner.check(sim.ball.pos.y > 1.0 and sim.ball.vel.length() > 0.0, "throw starts above the ground with an arc")
+
+
+func test_short_pass_and_lob_choose_different_ranges() -> void:
+	var sim := _sim(53)
+	var passer := sim.players[1] as SimPlayer
+	var nearby := sim.players[2] as SimPlayer
+	var distant := sim.players[3] as SimPlayer
+	for sp in sim.players:
+		var q := sp as SimPlayer
+		q.active = q == passer or q == nearby or q == distant
+	passer.pos = Vector2.ZERO
+	nearby.pos = Vector2(8.0, 1.0)
+	distant.pos = Vector2(34.0, 2.0)
+	var short_target := sim.choose_pass_target(passer, Vector2.RIGHT)
+	var lob_target := sim.choose_pass_target(passer, Vector2.RIGHT, true)
+	runner.check(short_target == nearby.index, "normal pass should choose the close support player")
+	runner.check(lob_target == distant.index, "LOB should target the distant runner")
+
+
+func _throw_options_sim(seed: int) -> Array:
+	var sim := _sim(seed)
+	sim.start_restart(0, Vector2(0.0, C.HZ), C.RESTART_THROW_IN)
+	sim.phase_t = 0.0
+	sim.tick()
+	var taker := sim.players[sim.sp_taker] as SimPlayer
+	var nearby: SimPlayer = null
+	var distant: SimPlayer = null
+	for sp in sim.team_players(0, true):
+		var q := sp as SimPlayer
+		if q.index == taker.index:
+			continue
+		if nearby == null:
+			nearby = q
+		elif distant == null:
+			distant = q
+	for sp in sim.players:
+		var q := sp as SimPlayer
+		q.active = q == taker or q == nearby or q == distant
+	taker.pos = Vector2(0.0, C.HZ - C.PLAYER_R)
+	taker.facing = Vector2(0.0, -1.0)
+	nearby.pos = Vector2(4.0, C.HZ - 10.0)
+	distant.pos = Vector2(22.0, C.HZ - 11.0)
+	nearby.vel = Vector2.ZERO
+	distant.vel = Vector2.ZERO
+	return [sim, taker, nearby, distant]
+
+
+func test_throw_in_pass_and_lob_choose_short_or_long_receiver() -> void:
+	var short_setup := _throw_options_sim(54)
+	var short_sim: MatchSim = short_setup[0]
+	var short_taker: SimPlayer = short_setup[1]
+	var short_receiver: SimPlayer = short_setup[2]
+	short_sim.take_throw_in(short_taker, false)
+	runner.check(short_sim.pass_target == short_receiver.index, "PASS throw-in finds the nearby teammate")
+	var long_setup := _throw_options_sim(55)
+	var long_sim: MatchSim = long_setup[0]
+	var long_taker: SimPlayer = long_setup[1]
+	var long_receiver: SimPlayer = long_setup[3]
+	long_sim.take_throw_in(long_taker, true)
+	runner.check(long_sim.pass_target == long_receiver.index, "LOB throw-in finds the distant teammate")
+	var short_throw_can_be_met := false
+	for sample: Vector3 in short_sim.ball.predict(30, 0.05):
+		if sample.y <= C.CHEST_MAX_Y and Vector2(sample.x, sample.z).distance_to(short_receiver.pos) < 2.0:
+			short_throw_can_be_met = true
+			break
+	runner.check(short_throw_can_be_met, "short throw-in arcs down where its receiver can control it")
+
+
+func _corner_restart_sim(seed: int) -> Array:
+	var sim := _sim(seed)
+	sim.start_restart(0, Vector2(C.HX, C.HZ), C.RESTART_CORNER)
+	sim.phase_t = 0.0
+	sim.tick()
+	return [sim, sim.players[sim.sp_taker] as SimPlayer]
+
+
+func test_corner_has_short_option_and_aimed_power_cross() -> void:
+	var short_setup := _corner_restart_sim(56)
+	var short_sim: MatchSim = short_setup[0]
+	var short_taker: SimPlayer = short_setup[1]
+	var support_count := 0
+	for sp in short_sim.team_players(0, true):
+		var q := sp as SimPlayer
+		if q.index != short_taker.index and q.pos.distance_to(short_sim.sp_spot) <= C.PASS_SHORT_MAX:
+			support_count += 1
+	short_sim.take_corner(short_taker, false)
+	runner.check(support_count > 0 and short_sim.pass_target >= 0, "corner restart offers a short pass option")
+	var low_setup := _corner_restart_sim(57)
+	var low_sim: MatchSim = low_setup[0]
+	var low_taker: SimPlayer = low_setup[1]
+	low_sim.take_corner(low_taker, true, Vector2(-1.0, -1.0), 0.15)
+	var high_setup := _corner_restart_sim(57)
+	var high_sim: MatchSim = high_setup[0]
+	var high_taker: SimPlayer = high_setup[1]
+	high_sim.take_corner(high_taker, true, Vector2(-1.0, -1.0), 0.9)
+	runner.check(not high_sim.corner_pending and high_taker.pending_kind == "corner_cross", "LOB launches a cross and consumes the corner")
+	runner.check(high_taker.pending_v.length() > low_taker.pending_v.length(), "cross power increases with charge")
+	var target: Vector2 = high_sim.events.back()["target"]
+	runner.check(absf(target.x - high_sim.goal_pos(0).x) <= C.BOX_DEPTH and absf(target.y) <= C.BOX_HW, "corner aim stays inside the penalty area")
+
+
+func test_human_corner_hold_charges_cross_until_release() -> void:
+	var sim := _sim(58, {"humans": [{"id": 0, "team": 0}]})
+	sim.start_restart(0, Vector2(C.HX, C.HZ), C.RESTART_CORNER)
+	sim.phase_t = 0.0
+	sim.tick()
+	var taker := sim.players[sim.sp_taker] as SimPlayer
+	var held := InputFrame.new()
+	held.lob_pressed = true
+	held.lob_held = true
+	held.move = Vector2(-0.7, -0.7)
+	sim.tick({0: held})
+	runner.check(sim.corner_pending and taker.charge_t >= 0.0, "holding LOB begins the corner power charge")
+	var charging := InputFrame.new()
+	charging.lob_held = true
+	charging.move = held.move
+	for i in 20:
+		sim.tick({0: charging})
+	var released := InputFrame.new()
+	released.move = held.move
+	sim.tick({0: released})
+	runner.check(not sim.corner_pending and taker.pending_kind == "corner_cross", "releasing LOB takes the aimed cross")
+
+
+func test_human_throw_in_can_move_along_touchline() -> void:
+	var sim := _sim(59, {"humans": [{"id": 0, "team": 0}]})
+	sim.start_restart(0, Vector2(0.0, C.HZ), C.RESTART_THROW_IN)
+	sim.phase_t = 0.0
+	sim.tick()
+	var start_x := sim.sp_spot.x
+	var move := InputFrame.new()
+	move.move = Vector2.RIGHT
+	sim.tick({0: move})
+	runner.check(sim.throw_in_pending and sim.sp_spot.x > start_x, "thrower can adjust position along the sideline")
+
+
+func test_human_chase_assists_a_near_loose_ball() -> void:
+	var sim := _sim(60, {"humans": [{"id": 0, "team": 0}], "auto_switch": false})
+	var h := sim.human_of(0)
+	var p := sim.players[h["player"]] as SimPlayer
+	sim.phase = C.PH_PLAY
+	p.pos = Vector2(-4.0, 0.0)
+	p.vel = Vector2.ZERO
+	sim.ball.owner = -1
+	sim.ball.pos = Vector3(0.0, C.BALL_R, 0.0)
+	sim.ball.vel = Vector3.ZERO
+	sim.ball_path = sim.ball.predict(40, 0.05)
+	h["input"] = InputFrame.new()
+	sim._human_control(h, C.TICK)
+	runner.check(p.vel.x > 0.0, "a nearby loose ball gently pulls the controlled player into a chase")
+
+
+func test_human_chase_assists_a_descending_ball() -> void:
+	var sim := _sim(63, {"humans": [{"id": 0, "team": 0}], "auto_switch": false})
+	var h := sim.human_of(0)
+	var p := sim.players[h["player"]] as SimPlayer
+	sim.phase = C.PH_PLAY
+	p.pos = Vector2(-4.0, 0.0)
+	p.vel = Vector2.ZERO
+	sim.ball.owner = -1
+	sim.ball.pos = Vector3(0.0, 4.0, 0.0)
+	sim.ball.vel = Vector3.ZERO
+	sim.ball_path = sim.ball.predict(40, 0.05)
+	h["input"] = InputFrame.new()
+	sim._human_control(h, C.TICK)
+	runner.check(p.vel.x > 0.0, "human chase assist follows a high ball toward its reachable landing point")
+
+
+func test_shots_support_low_high_and_lateral_aim() -> void:
+	var low_sim := _sim(61)
+	var low_shooter := low_sim.players[5] as SimPlayer
+	low_sim.phase = C.PH_PLAY
+	low_shooter.pos = Vector2(48.0, 0.0)
+	low_shooter.facing = Vector2.RIGHT
+	low_shooter.data.stats["sht"] = 20
+	low_sim.ball.owner = low_shooter.index
+	low_sim.ball.pos = Vector3(48.58, C.BALL_R, 0.0)
+	low_sim.shoot(low_shooter, Vector2(1.0, 1.0), 0.8, 999.0, false, -1)
+	var high_sim := _sim(61)
+	var high_shooter := high_sim.players[5] as SimPlayer
+	high_sim.phase = C.PH_PLAY
+	high_shooter.pos = Vector2(48.0, 0.0)
+	high_shooter.facing = Vector2.RIGHT
+	high_shooter.data.stats["sht"] = 20
+	high_sim.ball.owner = high_shooter.index
+	high_sim.ball.pos = Vector3(48.58, C.BALL_R, 0.0)
+	high_sim.shoot(high_shooter, Vector2(1.0, 1.0), 0.8, 999.0, false, 1)
+	runner.check(low_shooter.pending_v.y < 0.0 and high_shooter.pending_v.y > low_shooter.pending_v.y + 1.0, "low and high finishes have distinct trajectories")
+	runner.check(low_shooter.pending_v.x > 0.0 and low_shooter.pending_v.z > 0.0, "aim stick guides the shot toward the selected goal corner")
+
+
+func _human_shot_velocity(seed: int, height_mode: int) -> Vector3:
+	var sim := _sim(seed, {"humans": [{"id": 0, "team": 0}]})
+	var h := sim.human_of(0)
+	var shooter := sim.players[h["player"]] as SimPlayer
+	sim.phase = C.PH_PLAY
+	sim.ball.owner = shooter.index
+	sim.ball.pos = Vector3(shooter.pos.x + C.DRIBBLE_OFFSET, C.BALL_R, shooter.pos.y)
+	var press := InputFrame.new()
+	press.shoot_pressed = true
+	press.shoot_held = true
+	press.pass_held = height_mode < 0
+	press.lob_held = height_mode > 0
+	sim.tick({0: press})
+	var release := InputFrame.new()
+	release.pass_held = height_mode < 0
+	release.lob_held = height_mode > 0
+	sim.tick({0: release})
+	return shooter.pending_v
+
+
+func test_human_shot_buttons_select_low_or_high_trajectory() -> void:
+	var low := _human_shot_velocity(62, -1)
+	var high := _human_shot_velocity(62, 1)
+	runner.check(low.y < 0.0 and high.y > low.y + 1.0, "PASS+SHOOT and LOB+SHOOT select driven and high shots")
 
 
 func test_post_deflects() -> void:
@@ -508,8 +744,8 @@ func test_fast_ball_over_bar_is_no_goal() -> void:
 		runner.check(b.in_goal == 0, "ball over the bar at %.2f m counted as a goal" % h)
 
 
-func test_keeper_body_always_stops_ball_at_him() -> void:
-	## A shot straight at the keeper never goes through him.
+func test_keeper_body_shots_can_beat_him() -> void:
+	## Body shots may be saved, but a goalkeeper must not be an automatic wall.
 	var through := 0
 	for seed in 40:
 		var sim := _sim(100 + seed)
@@ -533,7 +769,7 @@ func test_keeper_body_always_stops_ball_at_him() -> void:
 			if sim.phase == C.PH_GOAL:
 				through += 1
 				break
-	runner.check(through == 0, "%d of 40 shots at the keeper's body went in" % through)
+	runner.check(through > 0 and through < 40, "%d of 40 shots at the keeper's body went in; body shots should not be guaranteed saves" % through)
 
 
 func test_lob_reaches_receiver() -> void:

@@ -194,17 +194,13 @@ func _rebuild_preview() -> void:
 		preview_root.add_child(v)
 		var gk := Color("22c55e") if i == 0 else Color(0, 0, 0, 0)
 		v.build(team.color1, team.color2, team.players[i], gk)
-		var role := team.role_of(i)
-		var line_z := 1.2 if role == "GK" else (0.45 if role == "DEF" else (-0.2 if role == "MID" else -0.9))
-		var group_index := 0
-		var group_size := 0
-		for j in C.PLAYERS_PER_TEAM:
-			if team.role_of(j) == role:
-				group_size += 1
-				if j < i:
-					group_index += 1
-		var x := (float(group_index) - float(group_size - 1) * 0.5) * 0.82
-		v.pose(Vector2(x, line_z), PI * 0.5, C.ST_RUN, 0, 0.0, 0.0, 0.0)
+		var spot := Vector2.ZERO
+		if i == 0:
+			spot = Vector2(0.0, 1.45)
+		else:
+			var slot: Array = team.slots()[i - 1]
+			spot = Vector2(float(slot[2]) * 2.5, -float(slot[1]) * 2.0)
+		v.pose(spot, PI * 0.5, C.ST_RUN, 0, 0.0, 0.0, 0.0)
 		v.rotation.y = 0.0 if i != sel else 0.4
 		v.set_controller(0 if i == sel else -1)
 		v.tag.visible = false

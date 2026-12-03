@@ -198,7 +198,10 @@ static func defend_spot(sim: MatchSim, p: SimPlayer) -> Vector2:
 
 static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) -> void:
 	if sim.throw_in_pending and p.index == sim.sp_taker:
-		sim.take_throw_in(p, true)
+		sim.take_throw_in(p, false)
+		return
+	if sim.corner_pending and p.index == sim.sp_taker:
+		sim.take_corner(p, true, Vector2.ZERO, sim.rng.randf_range(0.55, 0.85))
 		return
 	if sim.penalty_lock:
 		# penalty: compose, then shoot
@@ -241,25 +244,33 @@ static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) ->
 		if rng.randf() < want:
 			sim.shoot(p, Vector2.ZERO, rng.randf_range(0.7, 1.0))
 			return
-	# pass: forward and open first, the safe ball under pressure
-	var t := sim.choose_pass_target(p, Vector2.ZERO, true)
-	if t >= 0:
-		var q := sim.players[t] as SimPlayer
+	# Normal passes stay short; lofts are reserved for a distant runner or a pressured clear.
+	var short_t := sim.choose_pass_target(p, Vector2.ZERO, false)
+	var long_t := sim.choose_pass_target(p, Vector2.ZERO, true)
+	var wide := absf(p.pos.y) > C.HZ * 0.45 and (p.pos.x * dirx) > C.HX * 0.45
+	if short_t >= 0:
+		var q := sim.players[short_t] as SimPlayer
 		var open := sim.lane_open(p.pos, q.pos, p.team)
 		var gain := (q.pos.x - p.pos.x) * dirx
-		var wide := absf(p.pos.y) > C.HZ * 0.45 and (p.pos.x * dirx) > C.HX * 0.45
-		if wide and absf(q.pos.y) < C.GOAL_HW * 2.0 and (q.pos.x * dirx) > C.HX * 0.5 and rng.randf() < 0.3:
-			sim.lob_to(p, q.pos + q.vel * 0.7, t)
-			return
+		if wide and long_t >= 0:
+			var wide_runner := sim.players[long_t] as SimPlayer
+			if absf(wide_runner.pos.y) < C.GOAL_HW * 2.0 and (wide_runner.pos.x * dirx) > C.HX * 0.5 and rng.randf() < 0.3:
+				sim.lob_to(p, wide_runner.pos + wide_runner.vel * 0.7, long_t)
+				return
 		if pressure < 3.0 and rng.randf() < 0.8:
-			if open < 0.8 and not q.is_gk() and rng.randf() < 0.4:
-				sim.lob_to(p, q.pos, t)
+			if open < 0.8 and long_t >= 0 and rng.randf() < 0.55:
+				var pressure_runner := sim.players[long_t] as SimPlayer
+				sim.lob_to(p, pressure_runner.pos + pressure_runner.vel * 0.6, long_t)
 			else:
 				sim.pass_to(p, q)
 			return
 		if gain > 2.0 and open > 1.6 and rng.randf() < 0.55:
 			sim.pass_to(p, q)
 			return
+	if long_t >= 0 and pressure < 4.0 and rng.randf() < 0.25:
+		var counter_runner := sim.players[long_t] as SimPlayer
+		sim.lob_to(p, counter_runner.pos + counter_runner.vel * 0.6, long_t)
+		return
 	# deep in own half under pressure: clear it
 	if (p.pos.x * dirx) < -C.HX * 0.6 and pressure < 1.5 and rng.randf() < 0.5:
 		sim.lob_to(p, p.pos + Vector2(dirx * 28.0, rng.randf_range(-10.0, 10.0)), -1)

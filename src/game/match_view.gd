@@ -173,16 +173,16 @@ func _pick_kits() -> void:
 
 func _hint_text(dev: String) -> String:
 	if dev == "kb1":
-		return "WASD move · J pass · K/Space shoot (hold = power) · L lob · I volley/bicycle · Q switch · Esc pause · C camera"
+		return "WASD move/aim · J pass · hold K/Space shoot (J+K low, L+K high) · L lob · I volley · Q switch · Esc pause"
 	if dev == "kb2":
-		return "Arrows move · , pass · . shoot · / lob · ; volley/bicycle · ' switch"
+		return "Arrows move/aim · , pass · hold . shoot (, + . low, / + . high) · / lob · ; volley · ' switch"
 	if dev == "touch":
-		return "Left thumb moves · hold SHOOT for power · tap a button before the ball arrives for a first-time shot"
+		return "Stick moves/aims · PASS short · LOB long/cross · hold SHOOT for power (PASS low, LOB high)"
 	if dev == "mouse":
-		return "Point to run · left click pass · right click shoot (hold = power) · wheel click lob · Shift volley · Tab switch · Esc pause"
+		return "Point to move/aim · left pass · hold right to shoot (left+right low, middle+right high) · wheel lob · Shift volley"
 	if dev.begins_with("remote"):
-		return "Phone controller: stick moves · PASS · SHOOT (hold) · LOB · VOLLEY · SWITCH"
-	return "A pass · B shoot · Y lob · X volley/bicycle · LB/RB switch · Start pause · Back camera"
+		return "Stick moves/aims · PASS short · LOB long/cross · hold SHOOT (PASS low, LOB high) · VOLLEY · SWITCH"
+	return "Stick moves/aims · A pass · hold B shoot (A+B low, Y+B high) · Y lob · X volley · LB/RB switch"
 
 
 func _physics_process(_delta: float) -> void:
@@ -258,9 +258,9 @@ func _handle_events() -> void:
 				var restart := int(e.get("restart", -1))
 				match restart:
 					C.RESTART_CORNER:
-						hud.flash("CORNER KICK", "Restart for " + (sim.teams[e["team"]] as TeamData).name, 2.0)
+						hud.flash("CORNER KICK", "PASS short · hold and release LOB for a power cross · stick aims", 2.4)
 					C.RESTART_THROW_IN:
-						hud.flash("THROW-IN", "Press PASS or LOB to throw", 2.0)
+						hud.flash("THROW-IN", "Move along the line · PASS short · LOB long · stick aims", 2.4)
 					C.RESTART_GOAL_KICK:
 						hud.flash("GOAL KICK", "Restart for " + (sim.teams[e["team"]] as TeamData).name, 2.0)
 			"whistle":
@@ -451,7 +451,8 @@ func _update_power() -> void:
 		var p := sim.players[idx] as SimPlayer
 		if p.charge_t >= 0.0 and not in_replay:
 			var sp := cam.unproject_position(views[idx].position + Vector3(0, 2.3, 0))
-			hud.show_power(sp, minf(p.charge_t / C.SHOT_CHARGE_TIME, 1.0))
+			var max_charge := C.SETPIECE_CHARGE_TIME if sim.corner_pending else C.SHOT_CHARGE_TIME
+			hud.show_power(sp, minf(p.charge_t / max_charge, 1.0))
 			shown = true
 	if not shown:
 		hud.show_power(Vector2.ZERO, -1.0)
