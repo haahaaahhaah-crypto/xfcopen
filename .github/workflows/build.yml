@@ -48,7 +48,17 @@ jobs:
         run: godot --headless --import || true
 
       - name: Tests
-        run: godot --headless --script res://tests/run_tests.gd
+        run: |
+          set +e
+          godot --headless --script res://tests/run_tests.gd 2>&1 | tee /tmp/godot-tests.log
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r line; do
+              echo "::error::$line"
+              echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            done < <(grep -E '^(FAIL |  - |[0-9]+ tests,|ERROR:|SCRIPT ERROR:|Parse Error)' /tmp/godot-tests.log)
+          fi
+          exit "$result"
 
       - name: Export Linux and Windows
         run: |
