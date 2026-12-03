@@ -17,7 +17,7 @@ func _ready() -> void:
 	for col in [["Pos", 60], ["#", 46], ["Name", 260], ["SPD", 60], ["SHT", 60], ["PAS", 60], ["TKL", 60], ["KEP", 60], ["Apps", 64], ["Gls", 56], ["Ast", 56], ["Tkl", 56], ["Svs", 56]]:
 		head.add_child(Screen.cell(col[0], col[1], UiTheme.MUTED, 18, HORIZONTAL_ALIGNMENT_LEFT if col[0] == "Name" else HORIZONTAL_ALIGNMENT_CENTER))
 	content.add_child(head)
-	for i in 6:
+	for i in C.PLAYERS_PER_TEAM:
 		var pd: PlayerData = t.players[i]
 		var st: Dictionary = pd.career if show_career else pd.season
 		var row := Screen.hbox(6)

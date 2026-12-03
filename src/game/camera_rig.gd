@@ -50,10 +50,10 @@ func _apply(_dt: float) -> void:
 			eye = Vector3(fx * 0.8, 92.0, fz * 0.3 + 5.0)
 			at = Vector3(fx * 0.75, 0.0, fz * 0.25)
 		_:
-			# Broadcast view frames the full pitch without making the players too small.
-			fov = 50.0
-			eye = Vector3(fx * 0.9, 26.0, fz * 0.35 + C.HZ + 30.0)
-			at = Vector3(fx * 0.9, 0.0, fz * 0.6)
+			# Closer sideline broadcast framing keeps the ball carrier and nearby options readable.
+			fov = 45.0
+			eye = Vector3(fx * 0.88, 17.5, fz * 0.35 + C.HZ + 9.0)
+			at = Vector3(fx * 0.9, 0.0, fz * 0.62)
 	if shake > 0.0:
 		var t := Time.get_ticks_msec() / 1000.0
 		eye += Vector3(sin(t * 47.0), cos(t * 39.0), sin(t * 31.0)) * shake * 0.25

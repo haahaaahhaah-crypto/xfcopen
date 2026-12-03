@@ -9,7 +9,10 @@ const TICK := 1.0 / 60.0
 # Pitch dimensions in metres (120 x 82 m); HX/HZ are half-lengths from centre.
 const HX := 60.0
 const HZ := 41.0
-const CORNER_R := 1.0
+const CORNER_R := 1.0        # radius of the painted corner arc
+const PERIMETER_BUFFER := 5.0 # clear space between each field line and the glass
+const PLAYERS_PER_TEAM := 11
+const OUTFIELD_PER_TEAM := PLAYERS_PER_TEAM - 1
 const GOAL_HW := 3.66        # half of the 7.32 m clear opening between the posts
 const GOAL_H := 2.44         # clear height from the ground to the underside of the bar
 const GOAL_DEPTH := 1.6
@@ -83,6 +86,7 @@ const REPLAY_SECONDS := 5.0
 const SETPIECE_DELAY := 1.6
 const PENALTY_SPOT := 11.0
 const WALL_DIST := 9.15
+const THROW_IN_DISTANCE := 2.0
 
 # Player states
 enum { ST_RUN, ST_SLIDE, ST_RECOVER, ST_DOWN, ST_AERIAL, ST_DIVE, ST_KICK, ST_CELEBRATE, ST_HOLD }
@@ -92,6 +96,9 @@ enum { ACT_NONE, ACT_PASS, ACT_SHOOT, ACT_LOB, ACT_AERIAL }
 
 # Phases
 enum { PH_KICKOFF, PH_PLAY, PH_GOAL, PH_FULLTIME, PH_SETPIECE }
+
+# Restart types (kept separate from phases so the HUD can describe the whistle).
+enum { RESTART_FREE_KICK, RESTART_PENALTY, RESTART_CORNER, RESTART_THROW_IN, RESTART_GOAL_KICK }
 
 const STAT_KEYS := ["spd", "sht", "pas", "tkl", "kep"]
 const STAT_NAMES := {"spd": "Speed", "sht": "Shooting", "pas": "Passing", "tkl": "Tackling", "kep": "Keeping"}

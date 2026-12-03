@@ -3,7 +3,7 @@ extends RefCounted
 ## League files for editing in a spreadsheet: teams.csv + players.csv.
 ## teams.csv:   id,division,name,short,color1,color2,formation
 ## players.csv: team_id,slot,name,number,spd,sht,pas,tkl,kep,skin,hair,hair_color,beard
-## Slot 0 is the goalkeeper; slots 1..5 follow the formation.
+## Slot 0 is the goalkeeper; slots 1..10 follow the formation.
 
 const DIR := "user://league"
 
@@ -74,10 +74,10 @@ static func import_league(dir: String = DIR) -> Dictionary:
 		t.short = str(r.get("short", t.name.substr(0, 3))).to_upper().substr(0, 3)
 		t.color1 = Color.from_string(str(r.get("color1", "cc2222")), Color.RED)
 		t.color2 = Color.from_string(str(r.get("color2", "ffffff")), Color.WHITE)
-		t.formation = str(r.get("formation", "2-2-1"))
+		t.formation = str(r.get("formation", "4-4-2"))
 		if not TeamData.FORMATIONS.has(t.formation):
-			t.formation = "2-2-1"
-		for i in 6:
+			t.formation = "4-4-2"
+		for i in C.PLAYERS_PER_TEAM:
 			var p := PlayerData.new()
 			p.number = i + 1
 			t.players.append(p)
@@ -87,7 +87,7 @@ static func import_league(dir: String = DIR) -> Dictionary:
 		var tid := int(r.get("team_id", -1))
 		if not by_id.has(tid):
 			continue
-		var slot := clampi(int(r.get("slot", 0)), 0, 5)
+		var slot := clampi(int(r.get("slot", 0)), 0, C.PLAYERS_PER_TEAM - 1)
 		var p := (by_id[tid] as TeamData).players[slot] as PlayerData
 		p.name = str(r.get("name", p.name)).substr(0, 24)
 		p.number = clampi(int(r.get("number", p.number)), 1, 99)

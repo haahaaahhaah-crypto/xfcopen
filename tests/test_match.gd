@@ -20,7 +20,7 @@ func _invariants(sim: MatchSim) -> String:
 	if absf(b.z) > C.HZ + 0.01 or absf(b.x) > C.HX + C.GOAL_DEPTH + 0.01 or b.y < C.BALL_R - 0.01:
 		return "ball left the arena: %s" % b
 	if absf(b.x) > C.HX + 0.01 and (absf(b.z) > C.GOAL_HW + 0.01 or b.y > C.GOAL_H + 0.01):
-		return "ball behind the boards: %s" % b
+		return "ball outside the goal mouth beyond the goal line: %s" % b
 	for sp in sim.players:
 		var p := sp as SimPlayer
 		if not p.active:
@@ -37,6 +37,37 @@ func test_standard_pitch_and_goal_dimensions() -> void:
 	runner.check(is_equal_approx(C.GOAL_H, 2.44), "clear goal height should be 2.44 m")
 	runner.check(is_equal_approx(C.GOAL_POST_CENTER_Z - C.POST_R, C.GOAL_HW), "post faces should preserve the clear goal width")
 	runner.check(is_equal_approx(C.GOAL_BAR_Y - C.POST_R, C.GOAL_H), "bar underside should preserve the clear goal height")
+	runner.check(C.PLAYERS_PER_TEAM == 11 and C.OUTFIELD_PER_TEAM == 10, "eleven players per team")
+	runner.check(is_equal_approx(C.PERIMETER_BUFFER, 5.0), "glass is five metres beyond the field lines")
+	runner.check(is_equal_approx(C.GOAL_AREA_DEPTH, 5.5) and is_equal_approx(C.GOAL_AREA_HW, 9.16), "goal area dimensions")
+	runner.check(is_equal_approx(C.BOX_DEPTH, 16.5) and is_equal_approx(C.BOX_HW, 20.16), "penalty area dimensions")
+	runner.check(is_equal_approx(C.PENALTY_SPOT, 11.0) and is_equal_approx(C.CENTER_CIRCLE_R, 9.15), "penalty spot and centre-circle dimensions")
+
+
+func test_match_has_eleven_active_players_per_team() -> void:
+	var sim := _sim(31)
+	runner.check(sim.players.size() == C.PLAYERS_PER_TEAM * 2, "match roster should contain 22 players")
+	for team in 2:
+		var active := 0
+		var keepers := 0
+		for sp in sim.team_players(team):
+			var p := sp as SimPlayer
+			active += 1
+			if p.is_gk():
+				keepers += 1
+		runner.check(active == C.PLAYERS_PER_TEAM, "team %d should field 11, got %d" % [team, active])
+		runner.check(keepers == 1, "team %d should field one goalkeeper" % team)
+
+
+func test_pitch_texture_draws_goal_and_penalty_areas() -> void:
+	var img := ArenaView.new()._line_image()
+	runner.check(img.get_width() == 1920 and img.get_height() == 1312, "line texture scales to the regulation pitch")
+	var pixels_per_m := ArenaView.LINE_PX_PER_M
+	var goal_area_front := int(roundf((-C.HX + C.GOAL_AREA_DEPTH + C.HX) * pixels_per_m))
+	var box_front := int(roundf((-C.HX + C.BOX_DEPTH + C.HX) * pixels_per_m))
+	var middle_z := int(roundf(C.HZ * pixels_per_m))
+	runner.check(img.get_pixel(goal_area_front - 1, middle_z).a > 0.5, "goal-area front line is painted")
+	runner.check(img.get_pixel(box_front - 1, middle_z).a > 0.5, "penalty-area front line is painted")
 
 
 func test_ball_rolls_and_stops() -> void:
@@ -49,17 +80,18 @@ func test_ball_rolls_and_stops() -> void:
 	runner.check(b.pos.x > 3.0 and b.pos.x < 8.0, "rolled %f m" % b.pos.x)
 
 
-func test_side_board_rebounds() -> void:
+func test_ball_crosses_touchline_for_throw_in() -> void:
 	var b := SimBall.new()
 	b.reset(Vector2(0, C.HZ - 5.0))
 	b.vel = Vector3(0, 0, 15)
-	var hit := false
+	var out := false
 	for i in 60:
-		if b.step(C.TICK).has("wall"):
-			hit = true
-	runner.check(hit, "no wall event")
-	runner.check(b.vel.z < 0.0, "should travel back, vz=%f" % b.vel.z)
-	runner.check(absf(b.pos.z) <= C.HZ, "inside")
+		if b.step(C.TICK).has("out"):
+			out = true
+			break
+	runner.check(out and b.out_of_play, "ball should leave play rather than rebound at the touchline")
+	runner.check(b.out_axis == "touchline" and b.out_side > 0.0, "crossed the positive touchline")
+	runner.check(is_equal_approx(b.out_at.y, C.HZ), "restart spot is projected to the touchline")
 
 
 func test_shot_into_empty_goal_scores() -> void:
@@ -73,39 +105,98 @@ func test_shot_into_empty_goal_scores() -> void:
 	runner.check(b.in_goal == 1, "expected goal at +x, got %d (pos %s)" % [b.in_goal, b.pos])
 
 
-func test_shot_over_bar_comes_back() -> void:
+func test_shot_over_bar_goes_out_without_a_goal() -> void:
 	var b := SimBall.new()
 	b.reset(Vector2(C.HX - 10.0, 0))
 	b.vel = Vector3(24, 12.0, 0)
+	var out := false
 	for i in 180:
-		b.step(C.TICK)
+		if b.step(C.TICK).has("out"):
+			out = true
+			break
 	runner.check(b.in_goal == 0, "no goal over the bar")
-	runner.check(b.pos.x < C.HX, "ball came back into play: %s" % b.pos)
+	runner.check(out and b.out_axis == "goal_line", "shot over the bar leaves play across the goal line")
 
 
-func test_wide_shot_hits_end_board() -> void:
+func test_wide_shot_leaves_over_goal_line() -> void:
 	var b := SimBall.new()
 	b.reset(Vector2(C.HX - 10.0, 6))
 	b.vel = Vector3(24, 1.0, 0)
+	var out := false
 	for i in 120:
-		b.step(C.TICK)
-	runner.check(b.in_goal == 0, "no goal from wide")
-	runner.check(b.vel.x < 0.0 or b.pos.x < C.HX, "rebounded")
+		if b.step(C.TICK).has("out"):
+			out = true
+			break
+	runner.check(b.in_goal == 0 and out, "wide shot goes out, not into the goal or a rebound")
+	runner.check(b.out_axis == "goal_line", "wide shot crossed the goal line")
 
 
-func test_corner_keeps_ball_inside() -> void:
-	var b := SimBall.new()
-	b.reset(Vector2(C.HX - 4.0, C.HZ - 4.0))
-	b.vel = Vector3(20, 0, 14)
-	for i in 240:
-		b.step(C.TICK)
-		var cx := C.HX - C.CORNER_R
-		var cz := C.HZ - C.CORNER_R
-		if absf(b.pos.x) > cx and absf(b.pos.z) > cz and absf(b.pos.x) <= C.HX:
-			var d := Vector2(absf(b.pos.x) - cx, absf(b.pos.z) - cz).length()
-			if d > C.CORNER_R - C.BALL_R + 0.01:
-				runner.check(false, "ball outside the rounded corner")
-				return
+func test_corner_restart_is_awarded_after_defender_touch() -> void:
+	var sim := _sim(18)
+	sim.phase = C.PH_PLAY
+	sim.ball.reset(Vector2(C.HX, C.HZ))
+	sim.ball.last_touch = C.PLAYERS_PER_TEAM + 1 # defending team at the +x goal
+	sim.ball.out_of_play = true
+	sim.ball.out_axis = "goal_line"
+	sim.ball.out_side = 1.0
+	sim.ball.out_at = Vector2(C.HX, C.HZ)
+	sim._ball_out()
+	runner.check(sim.phase == C.PH_SETPIECE and sim.sp_type == C.RESTART_CORNER, "defender last touched: corner kick")
+	runner.check(sim.sp_team == 0, "attacking team takes the corner")
+	runner.check(is_equal_approx(sim.ball.pos.x, C.HX - C.CORNER_R * 0.7), "ball placed inside the corner arc")
+
+
+func test_attacker_last_touch_awards_goal_kick() -> void:
+	var sim := _sim(19)
+	sim.phase = C.PH_PLAY
+	sim.ball.reset(Vector2(C.HX, 0.0))
+	sim.ball.last_touch = 5 # attacking team at the +x goal
+	sim.ball.out_of_play = true
+	sim.ball.out_axis = "goal_line"
+	sim.ball.out_side = 1.0
+	sim.ball.out_at = Vector2(C.HX, 0.0)
+	sim._ball_out()
+	runner.check(sim.sp_type == C.RESTART_GOAL_KICK and sim.sp_team == 1, "defending team takes a goal kick")
+	runner.check(absf(sim.ball.pos.x - (C.HX - C.GOAL_AREA_DEPTH * 0.5)) < 0.01, "goal kick is inside the goal area")
+
+
+func test_owned_ball_crossing_touchline_causes_throw_in() -> void:
+	var sim := _sim(21)
+	sim.phase = C.PH_PLAY
+	var carrier := sim.players[1] as SimPlayer
+	carrier.pos = Vector2(0.0, C.HZ - C.PLAYER_R)
+	carrier.facing = Vector2(0.0, 1.0)
+	carrier.vel = Vector2(0.0, 2.0)
+	sim.ball.owner = carrier.index
+	sim.ball.last_touch = carrier.index
+	sim.ball.pos = Vector3(0.0, C.BALL_R, C.HZ - C.BALL_R)
+	for i in 10:
+		sim._keep_ball_with_owner()
+		if sim.phase == C.PH_SETPIECE:
+			break
+	runner.check(sim.phase == C.PH_SETPIECE and sim.sp_type == C.RESTART_THROW_IN, "carried ball crosses the touchline and stops play")
+	runner.check(sim.sp_team == 1, "opponent gets a throw-in after the carrier's touch")
+
+
+func test_throw_in_restart_and_release() -> void:
+	var sim := _sim(20)
+	sim.phase = C.PH_PLAY
+	sim.ball.reset(Vector2(7.0, C.HZ))
+	sim.ball.last_touch = 5
+	sim.ball.out_of_play = true
+	sim.ball.out_axis = "touchline"
+	sim.ball.out_side = 1.0
+	sim.ball.out_at = Vector2(7.0, C.HZ)
+	sim._ball_out()
+	runner.check(sim.sp_type == C.RESTART_THROW_IN and sim.sp_team == 1, "opposite team gets the throw-in")
+	runner.check(is_equal_approx(sim.sp_spot.x, 7.0) and is_equal_approx(sim.sp_spot.y, C.HZ - 0.15), "throw-in spot follows the crossing point")
+	var taker := sim.players[sim.sp_taker] as SimPlayer
+	sim.phase_t = 0.0
+	sim.tick()
+	runner.check(sim.throw_in_pending, "throw-in waits for a release")
+	sim.take_throw_in(taker, true)
+	runner.check(not sim.throw_in_pending and sim.ball.owner < 0, "throw puts the ball back in play")
+	runner.check(sim.ball.pos.y > 1.0 and sim.ball.vel.length() > 0.0, "throw starts above the ground with an arc")
 
 
 func test_post_deflects() -> void:
@@ -343,7 +434,7 @@ func test_foul_from_behind_gives_free_kick_and_card() -> void:
 	var sim := _sim(21)
 	sim.phase = C.PH_PLAY
 	var victim := sim.players[5] as SimPlayer
-	var tackler := sim.players[7] as SimPlayer
+	var tackler := sim.players[C.PLAYERS_PER_TEAM + 1] as SimPlayer
 	victim.pos = Vector2(0, 0)
 	victim.facing = Vector2(1, 0)
 	victim.vel = Vector2(4, 0)
@@ -369,11 +460,12 @@ func test_penalty_in_box() -> void:
 	var sim := _sim(22)
 	sim.phase = C.PH_PLAY
 	var victim := sim.players[5] as SimPlayer
-	sim._foul(sim.players[8], victim, false)
+	var offender := sim.players[C.PLAYERS_PER_TEAM + 2] as SimPlayer
+	sim._foul(offender, victim, false)
 	victim.pos = Vector2(C.HX - 2.0, 1.0)
 	sim.phase = C.PH_PLAY
 	sim.ball.owner = -1
-	sim._foul(sim.players[8], victim, false)
+	sim._foul(offender, victim, false)
 	runner.check(sim.sp_penalty, "foul in the box gives a penalty")
 	runner.check(absf(sim.ball.pos.x - (C.HX - C.PENALTY_SPOT)) < 0.01, "ball on the spot")
 	var guard := 0
@@ -390,8 +482,7 @@ func test_penalty_in_box() -> void:
 # ---- regressions from play-testing
 
 func test_fast_ball_beside_post_is_no_goal() -> void:
-	## A hard shot that hits the end board just outside the post must bounce out, not
-	## be pulled into the net (ball moves ~0.57 m per tick at full speed).
+	## A fast shot passing just outside a post is not counted as a goal.
 	for dz: float in [0.12, 0.2, 0.35, 0.6]:
 		var b := SimBall.new()
 		b.reset(Vector2(C.HX - 6.0, C.GOAL_HW + dz))
@@ -400,8 +491,7 @@ func test_fast_ball_beside_post_is_no_goal() -> void:
 			b.step(C.TICK)
 			if b.in_goal != 0:
 				break
-		runner.check(b.in_goal == 0, "board %.2f m outside the post counted as a goal" % dz)
-		runner.check(b.vel.x < 0.0, "ball should rebound off the board (dz %.2f)" % dz)
+		runner.check(b.in_goal == 0, "shot %.2f m outside the post counted as a goal" % dz)
 
 
 func test_fast_ball_over_bar_is_no_goal() -> void:

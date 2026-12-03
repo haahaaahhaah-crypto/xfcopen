@@ -51,6 +51,10 @@ func cheer(amount: float = 1.0) -> void:
 # ------------------------------------------------------------------ pitch
 
 func _line_texture() -> ImageTexture:
+	return ImageTexture.create_from_image(_line_image())
+
+
+func _line_image() -> Image:
 	## White, regulation-size markings on transparent turf.
 	var w := int(C.HX * 2.0 * LINE_PX_PER_M)
 	var h := int(C.HZ * 2.0 * LINE_PX_PER_M)
@@ -93,7 +97,7 @@ func _line_texture() -> ImageTexture:
 				start = PI if sx > 0.0 else -PI * 0.5
 			_arc(img, center, LINE_PX_PER_M, start, start + PI * 0.5, lw, line)
 	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	return img
 
 
 func _pitch() -> void:
@@ -139,7 +143,7 @@ void fragment() {
 	mi.material_override = m
 	add_child(mi)
 	var floor_m := PlaneMesh.new()
-	floor_m.size = Vector2(C.HX * 2.0 + 24.0, C.HZ * 2.0 + 24.0)
+	floor_m.size = Vector2(C.HX * 2.0 + 36.0, C.HZ * 2.0 + 36.0)
 	var fm := MeshInstance3D.new()
 	fm.mesh = floor_m
 	fm.position.y = -0.02
@@ -232,32 +236,20 @@ func _box_at(size: Vector3, at: Vector3, yaw: float, m: Material) -> MeshInstanc
 
 
 func _boards() -> void:
-	var ads := ["OPENPITCHBOX", "NO THROW-INS", "SIX A SIDE", "FREE AS IN FOOTBALL"]
+	## The transparent perimeter is kept five metres beyond the touchlines and goal lines.
+	var ads := ["OPENPITCHBOX", "MATCHDAY", "PLAY FAIR", "HOME OF FOOTBALL"]
 	var ad_cols := [Color("e5e7eb"), Color("fbbf24"), Color("7dd3fc"), Color("86efac")]
-	var cx := C.HX - C.CORNER_R
-	var cz := C.HZ - C.CORNER_R
+	var fence_x := C.HX + C.PERIMETER_BUFFER
+	var fence_z := C.HZ + C.PERIMETER_BUFFER
 	var segs := 4
 	for side: float in [-1.0, 1.0]:
 		for i in segs:
-			var x0 := -cx + 2.0 * cx * i / segs
-			var x1 := -cx + 2.0 * cx * (i + 1) / segs
-			var k := (i + (0 if side > 0 else 2)) % 4
-			_board(Vector2(x0, side * C.HZ), Vector2(x1, side * C.HZ), ads[k], ad_cols[k])
+			var x0 := -fence_x + 2.0 * fence_x * i / segs
+			var x1 := -fence_x + 2.0 * fence_x * (i + 1) / segs
+			var k := (i + (0 if side > 0.0 else 2)) % ads.size()
+			_board(Vector2(x0, side * fence_z), Vector2(x1, side * fence_z), ads[k], ad_cols[k])
 	for sx: float in [-1.0, 1.0]:
-		for sz: float in [-1.0, 1.0]:
-			_board(Vector2(sx * C.HX, sz * C.GOAL_POST_CENTER_Z), Vector2(sx * C.HX, sz * cz))
-		# Close the end wall above and behind the full-width goal.
-		var goal_wall_width := C.GOAL_HW * 2.0 + C.POST_R * 4.0 + 0.2
-		_box_at(Vector3(0.2, BOARD_H + GLASS_H - C.GOAL_H, goal_wall_width), Vector3(sx * (C.HX + C.GOAL_DEPTH + 0.1), C.GOAL_H + (BOARD_H + GLASS_H - C.GOAL_H) * 0.5, 0), 0.0, Looks.mat(Color("15181d"), 0.6))
-		_box_at(Vector3(0.2, C.GOAL_H, goal_wall_width), Vector3(sx * (C.HX + C.GOAL_DEPTH + 0.25), C.GOAL_H * 0.5, 0), 0.0, Looks.mat(Color("15181d"), 0.6))
-	var steps := 6
-	for sx: float in [-1.0, 1.0]:
-		for sz: float in [-1.0, 1.0]:
-			var c := Vector2(sx * cx, sz * cz)
-			for i in steps:
-				var a0 := PI * 0.5 * i / steps
-				var a1 := PI * 0.5 * (i + 1) / steps
-				_board(c + Vector2(cos(a0) * sx, sin(a0) * sz) * C.CORNER_R, c + Vector2(cos(a1) * sx, sin(a1) * sz) * C.CORNER_R)
+		_board(Vector2(sx * fence_x, -fence_z), Vector2(sx * fence_x, fence_z))
 
 
 # ------------------------------------------------------------------ goals
@@ -491,7 +483,7 @@ func _stands(home: TeamData, away: TeamData) -> void:
 	for side: float in [-1.0, 1.0]:
 		var parent: Node3D = near_stand if side > 0.0 else self
 		for r in rows:
-			var z := side * (C.HZ + 1.6 + r * 0.85)
+			var z := side * (C.HZ + C.PERIMETER_BUFFER + 1.6 + r * 0.85)
 			var y := 0.5 + r * 0.5
 			var step := BoxMesh.new()
 			step.size = Vector3(C.HX * 2.0 + 8.0, y, 0.85)
@@ -519,7 +511,7 @@ func _stands(home: TeamData, away: TeamData) -> void:
 				x += 0.52
 	for sx: float in [-1.0, 1.0]:
 		for r in rows - 3:
-			var xx := sx * (C.HX + C.GOAL_DEPTH + 1.2 + r * 0.85)
+			var xx := sx * (C.HX + C.PERIMETER_BUFFER + 1.2 + r * 0.85)
 			var y2 := 1.0 + r * 0.55
 			var step2 := BoxMesh.new()
 			step2.size = Vector3(0.85, y2, C.HZ * 2.0 + 2.0)
@@ -602,7 +594,7 @@ func _roof() -> void:
 	for side: float in [-1.0, 1.0]:
 		for i in 6:
 			var x := -C.HX + 4.0 + i * (C.HX * 2.0 - 8.0) / 5.0
-			var b := _box_at(Vector3(2.6, 0.25, 0.9), Vector3(x, 16.0, side * (C.HZ + 4.0)), 0.0, em)
+			var b := _box_at(Vector3(2.6, 0.25, 0.9), Vector3(x, 16.0, side * (C.HZ + C.PERIMETER_BUFFER + 4.0)), 0.0, em)
 			b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
@@ -618,9 +610,21 @@ func _lights() -> void:
 	add_child(key)
 	var fill := DirectionalLight3D.new()
 	fill.rotation = Vector3(deg_to_rad(-55), deg_to_rad(202), 0)
-	fill.light_energy = 0.3
+	fill.light_energy = 0.42
 	fill.light_color = Color(0.85, 0.9, 1.0)
 	add_child(fill)
+	# Four high-output sideline lamps add visible, non-shadowed stadium pools of light.
+	for sx: float in [-1.0, 1.0]:
+		for side: float in [-1.0, 1.0]:
+			var flood := SpotLight3D.new()
+			flood.light_color = Color(0.82, 0.9, 1.0) if side < 0.0 else Color(1.0, 0.94, 0.82)
+			flood.light_energy = 1.1 if _low else 1.8
+			flood.spot_range = 115.0
+			flood.spot_angle = 62.0
+			flood.shadow_enabled = false
+			flood.position = Vector3(sx * C.HX * 0.62, 21.0, side * (C.HZ + C.PERIMETER_BUFFER + 7.0))
+			flood.look_at(Vector3(sx * 14.0, 0.0, side * 10.0), Vector3.UP)
+			add_child(flood)
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("07090c")

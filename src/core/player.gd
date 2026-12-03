@@ -4,7 +4,7 @@ extends RefCounted
 
 var index: int = 0            # global index in MatchSim.players
 var team: int = 0             # 0 or 1
-var slot: int = 0             # 0 = keeper, 1..5 formation slot
+var slot: int = 0             # 0 = keeper, 1..10 formation slot
 var role: String = "MID"
 var data: PlayerData
 

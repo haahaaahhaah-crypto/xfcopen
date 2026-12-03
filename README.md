@@ -1,6 +1,6 @@
 <p align="center"><img src="icon.svg" width="96" alt=""></p>
 <h1 align="center">OpenPitchbox</h1>
-<p align="center">Indoor six-a-side football with a multi-season career. A free, open-source game built on the design of SFG Soccer (2009).</p>
+<p align="center">11-a-side football with a multi-season career. A free, open-source game inspired by SFG Soccer (2009).</p>
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
 
 <p align="center"><img src="media/match.webp" width="820" alt="A match in the broadcast camera"></p>
@@ -11,7 +11,7 @@ In 2009 Stir Fry Games, a small indie studio, released **SFG Soccer** on Xbox Li
 
 That is not easy any more. The Xbox Live Indie Games marketplace closed, and the game cannot be bought on any current store. The PC build only exists as old unsigned installers on file-download sites. Running one of those means running an executable of unknown origin on your own computer.
 
-OpenPitchbox is the answer to that. The game is rebuilt from scratch from the design described in reviews and gameplay videos. It contains no code, art, sound or text from the original. Everything is open: you can read the source, build it yourself, or take a build that GitHub Actions made from a tagged commit. Each build comes with published checksums. The project is not affiliated with Stir Fry Games.
+OpenPitchbox is the answer to that. The game is rebuilt from scratch from the design described in reviews and gameplay videos. This adaptation changes the format to outdoor 11-a-side football on a full-size pitch. It contains no code, art, sound or text from the original. Everything is open: you can read the source, build it yourself, or take a build that GitHub Actions made from a tagged commit. Each build comes with published checksums. The project is not affiliated with Stir Fry Games.
 
 > [!NOTE]
 > **Status: playable alpha.** The match engine, the career and the menus are complete and covered by headless tests. Keyboard, gamepad and mouse play on Linux has been tested. The Android build has been tested on a Redmi Note 9 (Mali-G52): touch controls and the phone-as-controller mode work, and the match runs at about 35 fps with the phone graphics profile. The first match on a new phone takes about 30 seconds to start while the graphics are prepared; later matches start in a few seconds. Tilt steering has not been tried on a real phone yet. Animations come from free motion capture; the keeper dive, slide tackle and bicycle kick are procedural poses on top of it. The game is in English only.
@@ -24,12 +24,14 @@ OpenPitchbox is the answer to that. The game is rebuilt from scratch from the de
 ## What it does
 
 **The match**
-- Six a side on a 120 × 82 m pitch with boards and sloping goal nets. The goals have a 7.32 m opening and are 2.44 m high. There are no throw-ins or corners.
+- Eleven players per team on a 120 × 82 m pitch. The marked goal area, penalty area, penalty spot, D-arc, centre circle and corner arcs use regulation dimensions. Goals are 7.32 m wide and 2.44 m high.
+- Touchlines and goal lines are open: throw-ins, corners and goal kicks replace the old board rebounds. A clear 5 m safety strip separates every field line from the transparent perimeter glass.
+- Night-match lighting, grass striping, sloping goal nets and full-sized goals.
 - Four action buttons: pass, shoot (hold for power) or slide tackle, lob, and volley / header / bicycle kick. Press before the ball arrives to play it first time.
 - Players differ: pace, shooting, passing, tackling and goalkeeping each come from 1 to 20. A quick winger really outruns a slow centre-back.
 - Teams keep a shape. One player presses the ball, one covers behind him, and the rest hold their zones and pick up runners. There are four difficulty levels.
 - Keepers read shots with an error that depends on their rating. When a keeper is beaten, it is because he guessed wrong, never because the ball passed through him.
-- Fouls for tackles from behind, free kicks, penalties, yellow and red cards. Fouls can be switched off for the classic no-rules game.
+- Fouls for tackles from behind and slide challenges, direct free kicks, penalties for fouls inside the penalty area, and yellow/red cards. Fouls can be switched off for arcade play.
 - Goal replays, four cameras, golden goal in knockout matches.
 
 **Career**
@@ -40,7 +42,7 @@ OpenPitchbox is the answer to that. The game is rebuilt from scratch from the de
 **Your way of playing**
 - Up to four people on one screen, on the same team or against each other, in exhibition matches and in career co-op.
 - Gamepads, two players on one keyboard, or the mouse: the player runs towards the cursor and the buttons kick.
-- On touch screens: a floating stick and four buttons in reach of the right thumb. You can steer by tilting the phone instead, and change button size and opacity.
+- On touch screens: a fixed, bottom-left virtual joystick and four buttons in reach of the right thumb. You can steer by tilting the phone instead, and change button size and opacity.
 - A phone on the same Wi-Fi can be a controller for the game on a computer or TV box.
 - Gamepads with motion sensors (DualSense, Switch Pro) can steer by tilting.
 - Team editor with a 3D preview. The whole league exports to two CSV files, so you can edit it in a spreadsheet and play a career in your own league.

@@ -3,7 +3,7 @@ extends Screen
 ## After a career match: result, earned level, one stat upgrade per player.
 
 var c: Career
-var choices: Array = ["", "", "", "", "", ""]
+var choices: Array = []
 var buttons: Array = []
 var level := 0
 
@@ -19,6 +19,8 @@ func _ready() -> void:
 	expl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(expl)
 	var t := c.user()
+	choices.resize(t.players.size())
+	choices.fill("")
 	if level <= 0:
 		content.add_child(UiTheme.label("No upgrades this time.", 22))
 	elif c.opts.get("auto_upgrade", false):
@@ -28,7 +30,7 @@ func _ready() -> void:
 		content.add_child(UiTheme.label("Upgrades applied automatically.", 22))
 		_squad_lines(t)
 	else:
-		for i in 6:
+		for i in C.PLAYERS_PER_TEAM:
 			var pd: PlayerData = t.players[i]
 			var role := t.role_of(i)
 			choices[i] = Career.auto_stat(pd, role)
@@ -48,7 +50,7 @@ func _ready() -> void:
 			content.add_child(row)
 		_refresh()
 		footer.add_child(UiTheme.button("Auto pick", func():
-			for i in 6:
+			for i in C.PLAYERS_PER_TEAM:
 				choices[i] = Career.auto_stat(t.players[i], t.role_of(i))
 			_refresh(), 220))
 	footer.add_child(UiTheme.primary(UiTheme.button("Continue", _done, 240)))
@@ -58,7 +60,7 @@ func _ready() -> void:
 
 
 func _squad_lines(t: TeamData) -> void:
-	for i in 6:
+	for i in C.PLAYERS_PER_TEAM:
 		var pd: PlayerData = t.players[i]
 		var txt := "%s  %-22s" % [t.role_of(i), pd.name]
 		for k in C.STAT_KEYS:

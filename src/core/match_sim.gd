@@ -7,7 +7,7 @@ extends RefCounted
 enum { AER_VOLLEY, AER_HEADER, AER_BICYCLE }
 
 var teams: Array = []          # [TeamData, TeamData]
-var players: Array = []        # Array[SimPlayer], 12 entries (team 0: 0..5, team 1: 6..11)
+var players: Array = []        # Array[SimPlayer], 22 entries (11 per team)
 var ball := SimBall.new()
 var rng := RandomNumberGenerator.new()
 
@@ -26,10 +26,13 @@ var roleplay := false
 var auto_switch := true
 var fouls_on := true
 var cards := {}                # player index -> yellow cards
-var sp_team := -1              # set piece: team taking it
+var sp_team := -1              # restart: team taking it
+var sp_type: int = C.RESTART_FREE_KICK
+var sp_spot := Vector2.ZERO
 var sp_penalty := false
 var sp_taker := -1
 var penalty_lock := false      # during a penalty only taker and keeper move until the kick
+var throw_in_pending := false  # throw-in taker must release the ball before play continues
 var humans: Array = []         # [{id, team, player, input, switch_cd}]
 var events: Array = []         # cleared every tick: [{type: String, ...}]
 var tick_n: int = 0
@@ -80,10 +83,13 @@ func setup(t0: TeamData, t1: TeamData, opts: Dictionary = {}) -> void:
 	fouls_on = bool(opts.get("fouls", true)) and not practice
 	cards.clear()
 	penalty_lock = false
+	throw_in_pending = false
+	sp_type = C.RESTART_FREE_KICK
+	sp_taker = -1
 	players.clear()
 	pstats.clear()
 	for t in 2:
-		for s in 6:
+		for s in C.PLAYERS_PER_TEAM:
 			var p := SimPlayer.new()
 			p.index = players.size()
 			p.team = t
@@ -157,7 +163,7 @@ func team_players(team: int, outfield_only: bool = false) -> Array:
 
 
 func keeper(team: int) -> SimPlayer:
-	return players[team * 6]
+	return players[team * C.PLAYERS_PER_TEAM]
 
 
 # ------------------------------------------------------------------ kickoff / positions
@@ -296,8 +302,9 @@ func tick(inputs: Dictionary = {}) -> void:
 			_keep_ball_with_owner()
 			if phase_t <= 0.0:
 				phase = C.PH_PLAY
-				penalty_lock = sp_penalty
-				events.append({"type": "whistle"})
+				penalty_lock = sp_type == C.RESTART_PENALTY
+				throw_in_pending = sp_type == C.RESTART_THROW_IN
+				events.append({"type": "whistle", "restart": sp_type})
 	if phase != C.PH_FULLTIME:
 		_record()
 
@@ -358,7 +365,13 @@ func _play_tick(dt: float) -> void:
 		_keep_ball_with_owner()
 	else:
 		for e in ball.step(dt):
+			if e == "out":
+				events.append({"type": "out", "axis": ball.out_axis, "at": ball.out_at})
+				_ball_out()
+				break
 			events.append({"type": e, "speed": ball.vel.length()})
+	if phase != C.PH_PLAY:
+		return
 	if ball.in_goal != 0:
 		_goal_scored(0 if ball.in_goal > 0 else 1)
 		return
@@ -371,6 +384,27 @@ func _play_tick(dt: float) -> void:
 	if pt >= 0:
 		stats[pt]["poss"] += 1
 	_auto_switch()
+
+
+func _ball_out() -> void:
+	## Convert a boundary crossing into the correct football restart.
+	var last_team := -1
+	if ball.last_touch >= 0 and ball.last_touch < players.size():
+		last_team = (players[ball.last_touch] as SimPlayer).team
+	if ball.out_axis == "touchline":
+		var team := 1 - last_team if last_team >= 0 else 0
+		var spot := Vector2(clampf(ball.out_at.x, -C.HX + 0.8, C.HX - 0.8), ball.out_side * (C.HZ - 0.15))
+		start_restart(team, spot, C.RESTART_THROW_IN)
+		return
+	if ball.out_axis == "goal_line":
+		var defending := 0 if ball.out_side < 0.0 else 1
+		var attacking := 1 - defending
+		if last_team == defending:
+			var spot := Vector2(ball.out_side * (C.HX - 0.7), signf(ball.out_at.y) * (C.HZ - 0.7))
+			start_restart(attacking, spot, C.RESTART_CORNER)
+		else:
+			var spot := Vector2(own_goal(defending).x + attack_dir(defending) * (C.GOAL_AREA_DEPTH * 0.5), 0.0)
+			start_restart(defending, spot, C.RESTART_GOAL_KICK)
 
 
 var presser := [-1, -1]          # per team: the one player who goes for the ball
@@ -484,6 +518,11 @@ func _human_control(h: Dictionary, dt: float) -> void:
 		return
 	var has_ball := ball.owner == p.index
 	var mv := inp.move.limit_length(1.0)
+	if throw_in_pending and has_ball and p.index == sp_taker:
+		p.steer(Vector2.ZERO, dt)
+		if inp.pass_pressed or inp.lob_pressed:
+			take_throw_in(p, inp.lob_pressed, mv)
+		return
 	var mul := C.CARRY_SPEED_MUL if has_ball else 1.0
 	p.steer(mv * p.max_speed() * mul, dt)
 	var dir := mv.normalized() if mv.length() > 0.2 else p.facing
@@ -590,6 +629,49 @@ func _auto_switch() -> void:
 
 # ------------------------------------------------------------------ actions
 
+func take_throw_in(p: SimPlayer, high: bool = false, hint: Vector2 = Vector2.ZERO) -> void:
+	## Restarts a touchline out with a legal two-handed arc to a team-mate.
+	if not throw_in_pending or p.index != sp_taker or ball.owner != p.index:
+		return
+	var dir := hint.normalized() if hint.length() > 0.2 else p.facing
+	var receiver := choose_pass_target(p, dir, true)
+	var at: Vector2
+	if receiver >= 0:
+		var q := players[receiver] as SimPlayer
+		var lead := p.pos.distance_to(q.pos) / 16.0
+		at = q.pos + q.vel * lead * 0.6
+	else:
+		at = p.pos + Vector2(attack_dir(p.team) * 18.0, -signf(p.pos.y) * 4.0)
+	at.x = clampf(at.x, -C.HX + 1.0, C.HX - 1.0)
+	at.y = clampf(at.y, -C.HZ + 1.0, C.HZ - 1.0)
+	var launch := sp_spot + dir * 0.45
+	launch.x = clampf(launch.x, -C.HX + 0.5, C.HX - 0.5)
+	launch.y = clampf(launch.y, -C.HZ + 0.5, C.HZ - 0.5)
+	var delta := at - launch
+	var dist := maxf(delta.length(), 1.0)
+	var flight := clampf(dist / (14.0 if high else 16.0), 0.4, 1.35)
+	var speed := dist / flight
+	var vy := (0.7 - 1.8 + 0.5 * C.GRAVITY * flight * flight) / flight
+	vy = clampf(vy, 2.4, 7.5)
+	ball.owner = -1
+	ball.pos = Vector3(launch.x, 1.8, launch.y)
+	ball.vel = Vector3(delta.x / dist * speed, vy, delta.y / dist * speed)
+	ball.last_touch = p.index
+	ball.out_of_play = false
+	touch_id += 1
+	p.touch_cd = C.TOUCH_COOLDOWN
+	p.set_state(C.ST_KICK, 0.3)
+	p.buf_action = C.ACT_NONE
+	throw_in_pending = false
+	penalty_lock = false
+	pass_target = receiver
+	pass_from = -1
+	pass_t = flight + 1.0
+	shot_live = false
+	events.append({"type": "kick", "kind": "throw_in", "power": ball.vel.length(), "by": p.index})
+	events.append({"type": "throw_in_taken", "by": p.index})
+
+
 var _instant_kick := false     # first-time actions skip the wind-up
 
 
@@ -618,6 +700,7 @@ func _release_kick(p: SimPlayer, v: Vector3, kind: String) -> void:
 	ball.last_touch = p.index
 	touch_id += 1
 	penalty_lock = false
+	throw_in_pending = false
 	p.touch_cd = C.TOUCH_COOLDOWN
 	p.buf_action = C.ACT_NONE
 	p.kick_t = 0.0
@@ -846,20 +929,17 @@ func _integrate_players(dt: float) -> void:
 				var push := d / l * (mind - l) * 0.5
 				a.pos -= push
 				b.pos += push
+	# Separation can push a player beyond a line; keep the rectangular playing area legal.
+	for sp in players:
+		var p := sp as SimPlayer
+		if p.active:
+			_clamp_player(p)
 
 
 func _clamp_player(p: SimPlayer) -> void:
 	var r := C.PLAYER_R
 	p.pos.x = clampf(p.pos.x, -C.HX + r, C.HX - r)
 	p.pos.y = clampf(p.pos.y, -C.HZ + r, C.HZ - r)
-	var cx := C.HX - C.CORNER_R
-	var cz := C.HZ - C.CORNER_R
-	if absf(p.pos.x) > cx and absf(p.pos.y) > cz:
-		var c := Vector2(signf(p.pos.x) * cx, signf(p.pos.y) * cz)
-		var d := p.pos - c
-		var lim := C.CORNER_R - r
-		if d.length() > lim:
-			p.pos = c + d.normalized() * lim
 
 
 func _keep_ball_with_owner() -> void:
@@ -871,6 +951,10 @@ func _keep_ball_with_owner() -> void:
 		ball.pos = Vector3(hp.x, 1.05, hp.y)
 		ball.vel = Vector3.ZERO
 		return
+	if phase == C.PH_SETPIECE or (throw_in_pending and p.index == sp_taker):
+		ball.pos = Vector3(sp_spot.x, 1.8 if throw_in_pending else C.BALL_R, sp_spot.y)
+		ball.vel = Vector3.ZERO
+		return
 	var target := p.pos + p.facing * C.DRIBBLE_OFFSET
 	# dribbling into the goal mouth releases the ball so it can roll in
 	if absf(target.x) > C.HX - 0.25 and absf(target.y) < C.GOAL_HW - 0.2:
@@ -878,13 +962,18 @@ func _keep_ball_with_owner() -> void:
 		ball.vel = Vector3(p.vel.x * 1.2 + signf(target.x) * 2.0, 0.0, p.vel.y)
 		p.touch_cd = 0.3
 		return
-	target.x = clampf(target.x, -C.HX + C.BALL_R, C.HX - C.BALL_R)
-	target.y = clampf(target.y, -C.HZ + C.BALL_R, C.HZ - C.BALL_R)
+	var previous_pos := ball.pos
 	ball.pos.x = lerpf(ball.pos.x, target.x, 0.55)
 	ball.pos.z = lerpf(ball.pos.z, target.y, 0.55)
 	ball.pos.y = C.BALL_R
 	ball.vel = Vector3(p.vel.x, 0.0, p.vel.y)
 	ball.spin += p.vel.length() * C.TICK / C.BALL_R
+	if phase == C.PH_PLAY and ball.mark_out(previous_pos):
+		ball.owner = -1
+		ball.last_touch = p.index
+		ball.vel = Vector3.ZERO
+		events.append({"type": "out", "axis": ball.out_axis, "at": ball.out_at})
+		_ball_out()
 
 
 # ------------------------------------------------------------------ ball contests
@@ -1104,23 +1193,41 @@ func _send_off(p: SimPlayer) -> void:
 
 
 func start_setpiece(team: int, spot: Vector2, penalty: bool) -> void:
+	start_restart(team, spot, C.RESTART_PENALTY if penalty else C.RESTART_FREE_KICK)
+
+
+func start_restart(team: int, spot: Vector2, restart: int) -> void:
 	phase = C.PH_SETPIECE
-	phase_t = C.SETPIECE_DELAY + (0.6 if penalty else 0.0)
+	phase_t = C.SETPIECE_DELAY + (0.6 if restart == C.RESTART_PENALTY else 0.0)
 	sp_team = team
-	sp_penalty = penalty
+	sp_type = restart
+	sp_penalty = restart == C.RESTART_PENALTY
+	sp_spot = spot
+	penalty_lock = false
+	throw_in_pending = false
 	pass_target = -1
 	pass_from = -1
 	shot_live = false
 	var dirx := attack_dir(team)
-	if penalty:
+	if restart == C.RESTART_PENALTY:
 		spot = Vector2(dirx * (C.HX - C.PENALTY_SPOT), 0.0)
-	spot.x = clampf(spot.x, -C.HX + 1.0, C.HX - 1.0)
-	spot.y = clampf(spot.y, -C.HZ + 1.0, C.HZ - 1.0)
+	elif restart == C.RESTART_CORNER:
+		var sx := signf(spot.x) if spot.x != 0.0 else dirx
+		var sz := signf(spot.y) if spot.y != 0.0 else 1.0
+		spot = Vector2(sx * (C.HX - C.CORNER_R * 0.7), sz * (C.HZ - C.CORNER_R * 0.7))
+	elif restart == C.RESTART_THROW_IN:
+		spot.x = clampf(spot.x, -C.HX + 0.8, C.HX - 0.8)
+		spot.y = signf(spot.y if spot.y != 0.0 else 1.0) * (C.HZ - 0.15)
+	else:
+		spot.x = clampf(spot.x, -C.HX + 1.0, C.HX - 1.0)
+		spot.y = clampf(spot.y, -C.HZ + 1.0, C.HZ - 1.0)
+	sp_spot = spot
 	ball.reset(spot)
 	var to_goal := (goal_pos(team) - spot).normalized()
 	var taker := _nearest_free_outfield_any(team, spot)
 	sp_taker = taker.index if taker else -1
 	var box_x := dirx * (C.HX - C.BOX_DEPTH - 1.0)
+	var opponent_distance := C.THROW_IN_DISTANCE if restart == C.RESTART_THROW_IN else C.WALL_DIST
 	for so in players:
 		var p := so as SimPlayer
 		if not p.active:
@@ -1131,24 +1238,30 @@ func start_setpiece(team: int, spot: Vector2, penalty: bool) -> void:
 		if p.state != C.ST_DOWN:
 			p.set_state(C.ST_RUN, 0.0)
 		if p == taker:
-			p.pos = spot - to_goal * C.DRIBBLE_OFFSET
-			p.facing = to_goal
+			if restart == C.RESTART_THROW_IN:
+				p.pos = Vector2(spot.x, signf(spot.y) * (C.HZ - C.PLAYER_R))
+				p.facing = Vector2(0.0, -signf(spot.y))
+			else:
+				p.pos = spot - to_goal * C.DRIBBLE_OFFSET
+				p.facing = to_goal
+			_clamp_player(p)
 			p.steal_guard = 1.2
-			p.think_t = 0.5
+			p.think_t = 0.0 if restart == C.RESTART_THROW_IN else 0.5
 			p.set_state(C.ST_RUN, 0.0)
 			continue
-		if penalty:
+		if sp_penalty:
 			if p.is_gk() and p.team != team:
 				p.pos = own_goal(p.team) + Vector2(attack_dir(p.team) * 0.3, 0)
 				p.facing = Vector2(attack_dir(p.team), 0)
 				continue
 			if absf(p.pos.x) > absf(box_x) and signf(p.pos.x) == signf(dirx) and absf(p.pos.y) < C.BOX_HW + 0.5:
 				p.pos.x = box_x
-		elif p.team != team and p.pos.distance_to(spot) < C.WALL_DIST:
-			var away := (p.pos - spot)
+				_clamp_player(p)
+		elif p.team != team and p.pos.distance_to(spot) < opponent_distance:
+			var away := p.pos - spot
 			if away.length() < 0.1:
 				away = -to_goal
-			p.pos = spot + away.normalized() * C.WALL_DIST
+			p.pos = spot + away.normalized() * opponent_distance
 			_clamp_player(p)
 	if taker:
 		ball.owner = taker.index
@@ -1157,7 +1270,7 @@ func start_setpiece(team: int, spot: Vector2, penalty: bool) -> void:
 			if h["team"] == team and h["player"] != taker.index:
 				_give_control(h, taker)
 				break
-	events.append({"type": "setpiece", "team": team, "penalty": penalty})
+	events.append({"type": "setpiece", "team": team, "penalty": sp_penalty, "restart": restart, "spot": spot})
 
 
 func _nearest_free_outfield_any(team: int, at: Vector2) -> SimPlayer:

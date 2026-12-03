@@ -4,7 +4,7 @@ extends RefCounted
 ## Team shape: a block that slides with the ball, roles keep their lanes and depth,
 ## one player presses, one covers, the rest hold zones and mark runners inside them.
 
-const SPACING := 14.0       # spread six-a-side shape across the full-size pitch
+const SPACING := 9.0        # maintain usable lanes with ten outfielders per side
 
 
 static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
@@ -197,6 +197,9 @@ static func defend_spot(sim: MatchSim, p: SimPlayer) -> Vector2:
 
 
 static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) -> void:
+	if sim.throw_in_pending and p.index == sim.sp_taker:
+		sim.take_throw_in(p, true)
+		return
 	if sim.penalty_lock:
 		# penalty: compose, then shoot
 		p.steer(Vector2.ZERO, dt)
@@ -207,7 +210,7 @@ static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) ->
 	var to_goal := g - p.pos
 	var dist_goal := to_goal.length()
 	var dirx := sim.attack_dir(p.team)
-	# dribble direction: to goal, away from opponents and boards
+	# Dribble toward goal while avoiding opponents and staying inside the touchlines.
 	var dir := to_goal.normalized()
 	var pressure := 99.0
 	for so in sim.team_players(1 - p.team):

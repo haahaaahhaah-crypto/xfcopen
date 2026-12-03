@@ -254,6 +254,15 @@ func _handle_events() -> void:
 			"catch":
 				sfx.play("catch", -6.0)
 				(views[e["by"]] as PlayerView).catch_low = sim.ball.pos.y < 0.8 or prev_ball.y < 0.6
+			"setpiece":
+				var restart := int(e.get("restart", -1))
+				match restart:
+					C.RESTART_CORNER:
+						hud.flash("CORNER KICK", "Restart for " + (sim.teams[e["team"]] as TeamData).name, 2.0)
+					C.RESTART_THROW_IN:
+						hud.flash("THROW-IN", "Press PASS or LOB to throw", 2.0)
+					C.RESTART_GOAL_KICK:
+						hud.flash("GOAL KICK", "Restart for " + (sim.teams[e["team"]] as TeamData).name, 2.0)
 			"whistle":
 				sfx.play("whistle", -4.0)
 			"foul":

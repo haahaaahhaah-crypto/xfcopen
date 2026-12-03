@@ -15,6 +15,19 @@ func test_structure() -> void:
 		runner.check(c.divisions[d].size() == 16, "16 per division")
 	runner.check(c.user_div() == 3, "user starts in Division 4")
 	runner.check(c.user().rating() < c.team(c.divisions[0][0]).rating(), "user weaker than a Division 1 club")
+	for team in c.teams:
+		runner.check((team as TeamData).players.size() == C.PLAYERS_PER_TEAM, "every club has an eleven-player squad")
+
+
+func test_legacy_small_squad_expands_when_loaded() -> void:
+	var original := TeamFactory.quick_pair(78)[0] as TeamData
+	var old_data := original.to_dict()
+	old_data["formation"] = "2-2-1"
+	old_data["players"] = old_data["players"].slice(0, 6)
+	var migrated := TeamData.from_dict(old_data)
+	runner.check(migrated.players.size() == C.PLAYERS_PER_TEAM, "older six-player saves expand to eleven")
+	runner.check((migrated.players[0] as PlayerData).name == (original.players[0] as PlayerData).name, "existing players are preserved")
+	runner.check(migrated.formation == "4-4-2", "old small-sided formation maps to the default full-size formation")
 
 
 func test_round_robin_complete() -> void:
