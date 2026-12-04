@@ -1,0 +1,7 @@
+League-Soccer roster data in assets/data/league_soccer_classic.json
+Source: https://github.com/haahaaahhaah-crypto/League-Soccer/tree/087414cde936c3e26ed0b8c244d9d85425ec5657
+License: Apache-2.0; see LICENSE-APACHE-2.0.txt.
+
+Adaptation: eight clubs, four competition labels, their 18-player database rosters, source formations and kit colours. The original 22 profile attributes are kept in the JSON and mapped to five OpenPitchbox attributes. Shirt numbers are assigned by roster order because the source database has no shirt-number field.
+
+No League-Soccer C++ code, logos, kit images, animations, audio or other source media are included. The data is presented for identification only; OpenPitchbox is not affiliated with or endorsed by League-Soccer, the named clubs, competitions or players. Apache-2.0 does not grant trademark rights.

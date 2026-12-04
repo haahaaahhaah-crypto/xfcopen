@@ -254,6 +254,24 @@ func _handle_events() -> void:
 			"catch":
 				sfx.play("catch", -6.0)
 				(views[e["by"]] as PlayerView).catch_low = sim.ball.pos.y < 0.8 or prev_ball.y < 0.6
+			"offside":
+				var flagged := sim.players[e["by"]] as SimPlayer
+				hud.flash("OFFSIDE", flagged.data.name + " — indirect free kick", 2.2)
+			"advantage":
+				hud.flash("ADVANTAGE", "Play continues", 1.8)
+			"advantage_played":
+				pass
+			"card":
+				var card_player := sim.players[e["by"]] as SimPlayer
+				var card_text := ""
+				match e["card"]:
+					"yellow":
+						card_text = "Yellow card — " + card_player.data.name
+					"second_yellow":
+						card_text = "Second yellow, sent off — " + card_player.data.name
+					"red":
+						card_text = "Red card — " + card_player.data.name
+				hud.flash(card_text, "Foul after advantage", 2.2)
 			"setpiece":
 				var restart := int(e.get("restart", -1))
 				match restart:

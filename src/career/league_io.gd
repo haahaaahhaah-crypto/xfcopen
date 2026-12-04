@@ -1,14 +1,20 @@
 class_name LeagueIO
 extends RefCounted
 ## League files for editing in a spreadsheet: teams.csv + players.csv.
-## teams.csv:   id,division,name,short,color1,color2,formation
-## players.csv: team_id,slot,name,number,spd,sht,pas,tkl,kep,skin,hair,hair_color,beard
-## Slot 0 is the goalkeeper; slots 1..10 follow the formation.
+## Older CSVs with only the original columns remain supported.
+## Player slots 0..10 are the starting XI; slots 11+ are saved as reserves.
 
 const DIR := "user://league"
 
-const TEAM_COLS := ["id", "division", "name", "short", "color1", "color2", "formation"]
-const PLAYER_COLS := ["team_id", "slot", "name", "number", "spd", "sht", "pas", "tkl", "kep", "skin", "hair", "hair_color", "beard"]
+const TEAM_COLS := [
+	"id", "division", "name", "short", "color1", "color2", "formation", "source_id", "country",
+	"competition", "custom_slots",
+]
+const PLAYER_COLS := [
+	"team_id", "slot", "name", "number", "spd", "sht", "pas", "tkl", "kep", "skin", "hair",
+	"hair_color", "beard", "source_id", "source_role", "source_base_stat", "age", "height_m",
+	"weight_kg", "stamina",
+]
 
 
 static func folder() -> String:
@@ -16,7 +22,7 @@ static func folder() -> String:
 
 
 static func export_league(teams: Array, divisions: Array, dir: String = DIR) -> String:
-	DirAccess.make_dir_recursive_absolute(dir)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
 	var tf := FileAccess.open(dir + "/teams.csv", FileAccess.WRITE)
 	var pf := FileAccess.open(dir + "/players.csv", FileAccess.WRITE)
 	if tf == null or pf == null:
@@ -29,12 +35,23 @@ static func export_league(teams: Array, divisions: Array, dir: String = DIR) -> 
 		for d in divisions.size():
 			if divisions[d].has(td.id):
 				div = d + 1
-		tf.store_csv_line(PackedStringArray([str(td.id), str(div), td.name, td.short, td.color1.to_html(false), td.color2.to_html(false), td.formation]))
-		for i in td.players.size():
-			var p := td.players[i] as PlayerData
-			pf.store_csv_line(PackedStringArray([str(td.id), str(i), p.name, str(p.number),
-				str(p.stat("spd")), str(p.stat("sht")), str(p.stat("pas")), str(p.stat("tkl")), str(p.stat("kep")),
-				str(p.skin), str(p.hair), str(p.hair_color), str(p.beard)]))
+		tf.store_csv_line(PackedStringArray([
+			str(td.id), str(div), td.name, td.short, td.color1.to_html(false),
+			td.color2.to_html(false), td.formation, str(td.source_id), td.country,
+			td.competition, JSON.stringify(td.custom_slots),
+		]))
+		var roster := td.players.duplicate()
+		roster.append_array(td.reserves)
+		for i in roster.size():
+			var p := roster[i] as PlayerData
+			pf.store_csv_line(PackedStringArray([
+				str(td.id), str(i), p.name, str(p.number),
+				str(p.stat("spd")), str(p.stat("sht")), str(p.stat("pas")),
+				str(p.stat("tkl")), str(p.stat("kep")),
+				str(p.skin), str(p.hair), str(p.hair_color), str(p.beard),
+				str(p.source_id), p.source_role, str(p.source_base_stat),
+				str(p.age), str(p.height_m), str(p.weight_kg), str(p.stamina),
+			]))
 	return ProjectSettings.globalize_path(dir)
 
 
@@ -75,6 +92,12 @@ static func import_league(dir: String = DIR) -> Dictionary:
 		t.color1 = Color.from_string(str(r.get("color1", "cc2222")), Color.RED)
 		t.color2 = Color.from_string(str(r.get("color2", "ffffff")), Color.WHITE)
 		t.formation = str(r.get("formation", "4-4-2"))
+		t.source_id = int(r.get("source_id", 0))
+		t.country = str(r.get("country", ""))
+		t.competition = str(r.get("competition", ""))
+		var source_slots: Variant = JSON.parse_string(str(r.get("custom_slots", "[]")))
+		if source_slots is Array and source_slots.size() == C.OUTFIELD_PER_TEAM:
+			t.custom_slots = source_slots
 		if not TeamData.FORMATIONS.has(t.formation):
 			t.formation = "4-4-2"
 		for i in C.PLAYERS_PER_TEAM:
@@ -87,8 +110,18 @@ static func import_league(dir: String = DIR) -> Dictionary:
 		var tid := int(r.get("team_id", -1))
 		if not by_id.has(tid):
 			continue
-		var slot := clampi(int(r.get("slot", 0)), 0, C.PLAYERS_PER_TEAM - 1)
-		var p := (by_id[tid] as TeamData).players[slot] as PlayerData
+		var slot := clampi(int(r.get("slot", 0)), 0, 99)
+		var team := by_id[tid] as TeamData
+		var p: PlayerData
+		if slot < C.PLAYERS_PER_TEAM:
+			p = team.players[slot] as PlayerData
+		else:
+			var reserve_slot := slot - C.PLAYERS_PER_TEAM
+			while team.reserves.size() <= reserve_slot:
+				var reserve := PlayerData.new()
+				reserve.number = C.PLAYERS_PER_TEAM + team.reserves.size() + 1
+				team.reserves.append(reserve)
+			p = team.reserves[reserve_slot] as PlayerData
 		p.name = str(r.get("name", p.name)).substr(0, 24)
 		p.number = clampi(int(r.get("number", p.number)), 1, 99)
 		for k in C.STAT_KEYS:
@@ -97,6 +130,13 @@ static func import_league(dir: String = DIR) -> Dictionary:
 		p.hair = clampi(int(r.get("hair", 0)), 0, Looks.HAIR_NAMES.size() - 1)
 		p.hair_color = clampi(int(r.get("hair_color", 0)), 0, Looks.HAIR_COLOR.size() - 1)
 		p.beard = clampi(int(r.get("beard", 0)), 0, Looks.BEARD_NAMES.size() - 1)
+		p.source_id = int(r.get("source_id", 0))
+		p.source_role = str(r.get("source_role", ""))
+		p.source_base_stat = float(r.get("source_base_stat", 0.0))
+		p.age = int(r.get("age", 0))
+		p.height_m = float(r.get("height_m", 0.0))
+		p.weight_kg = float(r.get("weight_kg", 0.0))
+		p.stamina = clampf(float(r.get("stamina", p.stamina)), 0.01, 1.0)
 	var ids: Array = by_id.keys()
 	ids.sort()
 	if ids.size() != 64:

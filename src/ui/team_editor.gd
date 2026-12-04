@@ -42,6 +42,7 @@ func _ready() -> void:
 		_rebuild_preview(), 0))
 	left.add_child(Screen.cycler("Formation", TeamData.FORMATION_ORDER, maxi(0, TeamData.FORMATION_ORDER.find(team.formation)), func(i):
 		team.formation = TeamData.FORMATION_ORDER[i]
+		team.custom_slots.clear()
 		_rebuild_player_box(), 0))
 	player_box = VBoxContainer.new()
 	player_box.add_theme_constant_override("separation", 8)

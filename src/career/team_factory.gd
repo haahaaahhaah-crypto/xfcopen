@@ -68,6 +68,7 @@ static func make_player(rng: RandomNumberGenerator, role: String, mean: float, n
 		p.stats[k] = clampi(int(roundf(v)), C.STAT_MIN, C.STAT_MAX)
 	for k in ROLE_FOCUS[role]:
 		p.stats[k] = clampi(p.stats[k] + 1, C.STAT_MIN, C.STAT_MAX)
+	p.stamina = clampf(0.55 + rng.randfn(0.0, 0.12), 0.2, 0.95)
 	p.skin = rng.randi() % SKIN_TONES
 	p.hair = rng.randi() % HAIR_STYLES
 	p.hair_color = rng.randi() % HAIR_COLORS

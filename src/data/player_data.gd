@@ -10,6 +10,15 @@ var skin: int = 0
 var hair: int = 0
 var hair_color: int = 0
 var beard: int = 0
+# Optional source-roster details. Procedurally generated players leave these at their defaults.
+var source_id: int = 0
+var source_role: String = ""
+var source_base_stat: float = 0.0
+var age: int = 0
+var height_m: float = 0.0
+var weight_kg: float = 0.0
+# Normalized 0.01..1.0 stamina; fatigue reduces running speed over the match.
+var stamina: float = 0.55
 # Statistics: "season" resets every season, "career" accumulates
 var season: Dictionary = {}
 var career: Dictionary = {}
@@ -59,6 +68,8 @@ func to_dict() -> Dictionary:
 	return {
 		"name": name, "number": number, "stats": stats.duplicate(),
 		"skin": skin, "hair": hair, "hair_color": hair_color, "beard": beard,
+		"source_id": source_id, "source_role": source_role, "source_base_stat": source_base_stat,
+		"age": age, "height_m": height_m, "weight_kg": weight_kg, "stamina": stamina,
 		"season": season.duplicate(), "career": career.duplicate(),
 	}
 
@@ -74,6 +85,13 @@ static func from_dict(d: Dictionary) -> PlayerData:
 	p.hair = int(d.get("hair", 0))
 	p.hair_color = int(d.get("hair_color", 0))
 	p.beard = int(d.get("beard", 0))
+	p.source_id = int(d.get("source_id", 0))
+	p.source_role = str(d.get("source_role", ""))
+	p.source_base_stat = float(d.get("source_base_stat", 0.0))
+	p.age = int(d.get("age", 0))
+	p.height_m = float(d.get("height_m", 0.0))
+	p.weight_kg = float(d.get("weight_kg", 0.0))
+	p.stamina = clampf(float(d.get("stamina", p.stamina)), 0.01, 1.0)
 	var se: Dictionary = d.get("season", {})
 	var ca: Dictionary = d.get("career", {})
 	for k in COUNTERS:

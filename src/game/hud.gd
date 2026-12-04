@@ -210,6 +210,7 @@ func show_fulltime(sim: MatchSim, extra: String = "") -> void:
 		["Tackles", sim.stats[0]["tackles"], sim.stats[1]["tackles"]],
 		["Saves", sim.stats[0]["saves"], sim.stats[1]["saves"]],
 		["Fouls", sim.stats[0]["fouls"], sim.stats[1]["fouls"]],
+		["Offsides", sim.stats[0]["offsides"], sim.stats[1]["offsides"]],
 		["Cards (Y/R)", "%d / %d" % [sim.stats[0]["yellow"], sim.stats[0]["red"]], "%d / %d" % [sim.stats[1]["yellow"], sim.stats[1]["red"]]],
 	]
 	for r in rows:

@@ -69,6 +69,11 @@ jobs:
           cp LICENSE build/linux/ && cp LICENSE build/windows/
           cp assets/third_party/quaternius/README.md build/linux/THIRD_PARTY.md
           cp assets/third_party/quaternius/README.md build/windows/THIRD_PARTY.md
+          cp THIRD_PARTY_NOTICES.md build/linux/ && cp THIRD_PARTY_NOTICES.md build/windows/
+          cp assets/third_party/league_soccer/LICENSE-APACHE-2.0.txt build/linux/
+          cp assets/third_party/league_soccer/LICENSE-APACHE-2.0.txt build/windows/
+          cp assets/third_party/league_soccer/NOTICE.txt build/linux/League-Soccer-NOTICE.txt
+          cp assets/third_party/league_soccer/NOTICE.txt build/windows/League-Soccer-NOTICE.txt
           cd build
           tar -czf OpenPitchbox-linux-x86_64.tar.gz -C linux .
           (cd windows && zip -qr ../OpenPitchbox-windows-x86_64.zip .)

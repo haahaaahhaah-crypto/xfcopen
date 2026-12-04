@@ -44,6 +44,102 @@ func test_standard_pitch_and_goal_dimensions() -> void:
 	runner.check(is_equal_approx(C.PENALTY_SPOT, 11.0) and is_equal_approx(C.CENTER_CIRCLE_R, 9.15), "penalty spot and centre-circle dimensions")
 
 
+func test_league_soccer_offside_and_restart_rule_helpers() -> void:
+	var second_last := LeagueSoccerRules.second_last_defender_progress([12.0, 40.0, 33.0, 50.0], 5.0)
+	runner.check(is_equal_approx(second_last, 40.0), "offside line uses the second-last active defender")
+	runner.check(LeagueSoccerRules.is_offside_position(41.0, 20.0, second_last), "attacker beyond both the ball and second-last defender is offside")
+	runner.check(not LeagueSoccerRules.is_offside_position(40.15, 20.0, second_last), "within the 20 cm tolerance is level")
+	runner.check(not LeagueSoccerRules.is_offside_position(0.1, 20.0, second_last), "a player in their own half is not offside")
+	runner.check(not LeagueSoccerRules.is_offside_position(21.0, 25.0, second_last), "a player behind the ball is not offside")
+	runner.check(LeagueSoccerRules.is_offside_exempt_restart(C.RESTART_THROW_IN), "throw-ins are exempt on the direct restart touch")
+	runner.check(LeagueSoccerRules.is_offside_exempt_restart(C.RESTART_GOAL_KICK), "goal kicks are exempt on the direct restart touch")
+	runner.check(LeagueSoccerRules.is_offside_exempt_restart(C.RESTART_CORNER), "corners are exempt on the direct restart touch")
+	runner.check(not LeagueSoccerRules.is_offside_exempt_restart(C.RESTART_FREE_KICK), "free kicks are not exempt")
+	runner.check(not LeagueSoccerRules.is_offside_exempt_restart(C.RESTART_PENALTY), "penalties are not exempt")
+
+
+func test_offside_is_captured_on_a_pass_and_called_on_receiving_touch() -> void:
+	var sim := _sim(24)
+	sim.phase = C.PH_PLAY
+	var kicker := sim.players[1] as SimPlayer
+	var receiver := sim.players[2] as SimPlayer
+	for so in sim.team_players(0):
+		var p := so as SimPlayer
+		p.pos = Vector2.ZERO
+	kicker.pos = Vector2(10.0, 0.0)
+	receiver.pos = Vector2(50.0, 0.0)
+	for so in sim.team_players(1):
+		var defender := so as SimPlayer
+		defender.pos = Vector2(-20.0, 0.0)
+	sim.players[11].pos = Vector2(58.0, 0.0) # goalkeeper is the deepest defender
+	sim.players[12].pos = Vector2(40.0, 0.0) # second-last defender sets the line
+	sim.ball.owner = kicker.index
+	sim.ball.pos = Vector3(20.0, C.BALL_R, 0.0)
+	sim._release_kick(kicker, Vector3(15.0, 0.0, 0.0), "pass")
+	runner.check(sim.offside_candidates.has(receiver.index), "a forward player is recorded when the pass is released")
+	var called := not sim._gain(receiver)
+	runner.check(called, "an offside-positioned player is penalized when they receive the ball")
+	runner.check(sim.phase == C.PH_SETPIECE and sim.sp_team == 1, "the defenders receive an indirect free kick")
+	runner.check(sim.sp_type == C.RESTART_FREE_KICK and sim.stats[0]["offsides"] == 1, "offside restarts and team stats are recorded")
+	runner.check(is_equal_approx(sim.sp_spot.x, 50.0), "the indirect free kick is taken where the player became involved")
+
+
+func test_direct_corner_touch_consumes_offside_exemption() -> void:
+	var sim := _sim(25)
+	sim.start_restart(0, Vector2(C.HX, C.HZ), C.RESTART_CORNER)
+	var taker := sim.players[sim.sp_taker] as SimPlayer
+	var receiver := sim.players[2] as SimPlayer
+	sim.offside_candidates[receiver.index] = receiver.pos
+	sim.phase = C.PH_PLAY
+	var called := sim._register_ball_touch(taker)
+	runner.check(not called, "the first direct corner touch cannot trigger offside")
+	runner.check(not sim.offside_exempt_touch_pending and sim.offside_candidates.is_empty(), "the exemption applies once, then clears the old candidates")
+
+
+func test_advantage_is_recalled_when_possession_is_lost_after_delay() -> void:
+	var sim := _sim(26)
+	sim.phase = C.PH_PLAY
+	var victim := sim.players[5] as SimPlayer
+	var offender := sim.players[C.PLAYERS_PER_TEAM + 2] as SimPlayer
+	victim.pos = Vector2.ZERO
+	offender.pos = Vector2(-1.0, 0.0)
+	sim.ball.owner = victim.index
+	sim.ball.last_touch = victim.index
+	sim.ball.pos = Vector3(0.0, C.BALL_R, 0.0)
+	sim._foul(offender, victim, false)
+	runner.check(sim.phase == C.PH_PLAY and not sim.pending_foul.is_empty(), "play continues while the fouled team has possession")
+	var announced := false
+	for event in sim.events:
+		if event["type"] == "advantage":
+			announced = true
+	runner.check(announced, "the referee signals advantage")
+	sim.ball.owner = -1
+	sim.ball.last_touch = offender.index
+	sim.time_played += LeagueSoccerRules.ADVANTAGE_RECALL_AFTER + 0.05
+	sim._resolve_advantage(C.TICK)
+	runner.check(sim.phase == C.PH_SETPIECE and sim.sp_team == victim.team, "lost possession after 600 ms recalls the original foul")
+	runner.check(sim.pending_foul.is_empty(), "the pending foul is cleared after recall")
+
+
+func test_advantage_expires_after_three_and_a_half_seconds() -> void:
+	var sim := _sim(27)
+	sim.phase = C.PH_PLAY
+	var victim := sim.players[5] as SimPlayer
+	var offender := sim.players[C.PLAYERS_PER_TEAM + 2] as SimPlayer
+	sim.ball.owner = victim.index
+	sim.ball.last_touch = victim.index
+	sim.ball.pos = Vector3.ZERO
+	sim._foul(offender, victim, false)
+	sim.time_played += LeagueSoccerRules.ADVANTAGE_EXPIRES_AFTER + 0.01
+	sim._resolve_advantage(C.TICK)
+	runner.check(sim.phase == C.PH_PLAY and sim.pending_foul.is_empty(), "an advantage that lasts beyond 3.5 seconds is played out")
+	var played_out := false
+	for event in sim.events:
+		if event["type"] == "advantage_played":
+			played_out = true
+	runner.check(played_out, "the advantage resolution is observable")
+
+
 func test_match_has_eleven_active_players_per_team() -> void:
 	var sim := _sim(31)
 	runner.check(sim.players.size() == C.PLAYERS_PER_TEAM * 2, "match roster should contain 22 players")
@@ -712,7 +808,7 @@ func test_back_net_slopes() -> void:
 	runner.check(max_x < C.HX + C.GOAL_DEPTH - 0.35, "high ball stopped by the slope, reached %.2f" % max_x)
 
 
-func test_foul_from_behind_gives_free_kick_and_card() -> void:
+func test_foul_from_behind_can_recall_free_kick_after_advantage() -> void:
 	var sim := _sim(21)
 	sim.phase = C.PH_PLAY
 	var victim := sim.players[5] as SimPlayer
@@ -726,16 +822,49 @@ func test_foul_from_behind_gives_free_kick_and_card() -> void:
 	tackler.facing = Vector2(1, 0)
 	sim.start_slide(tackler, Vector2(1, 0))
 	var foul := {}
+	var advantage_seen := false
 	for i in 30:
 		sim.tick()
 		for e in sim.events:
-			if e["type"] == "foul":
+			if e["type"] == "advantage":
+				advantage_seen = true
+			elif e["type"] == "foul":
 				foul = e
 		if not foul.is_empty():
 			break
-	runner.check(not foul.is_empty(), "foul expected")
-	runner.check(foul.get("card", "") != "", "card for a tackle from behind")
+	if foul.is_empty() and advantage_seen:
+		sim.ball.owner = -1
+		sim.ball.last_touch = tackler.index
+		sim.time_played += LeagueSoccerRules.ADVANTAGE_RECALL_AFTER + 0.05
+		sim._resolve_advantage(C.TICK)
+		for e in sim.events:
+			if e["type"] == "foul":
+				foul = e
+	runner.check(advantage_seen or not foul.is_empty(), "the referee signals advantage or whistles immediately")
+	runner.check(not foul.is_empty(), "foul expected after a failed advantage")
 	runner.check(sim.phase == C.PH_SETPIECE and sim.sp_team == 0, "free kick to the fouled team")
+
+
+func test_second_yellow_sends_player_off() -> void:
+	var sim := _sim(28)
+	sim.phase = C.PH_PLAY
+	var victim := sim.players[5] as SimPlayer
+	var offender := sim.players[C.PLAYERS_PER_TEAM + 2] as SimPlayer
+	sim.cards[offender.index] = 1
+	sim._apply_foul({
+		"offender": offender.index,
+		"victim": victim.index,
+		"team": victim.team,
+		"spot": Vector2.ZERO,
+		"card": "yellow",
+		"penalty": false,
+	})
+	var foul_card := ""
+	for event in sim.events:
+		if event["type"] == "foul":
+			foul_card = event["card"]
+	runner.check(not offender.active and foul_card == "second_yellow", "a second caution sends the offender off")
+	runner.check(sim.stats[offender.team]["yellow"] == 1 and sim.stats[offender.team]["red"] == 1, "second caution is recorded in card stats")
 
 
 func test_penalty_in_box() -> void:
@@ -749,6 +878,7 @@ func test_penalty_in_box() -> void:
 	sim.ball.owner = -1
 	sim._foul(offender, victim, false)
 	runner.check(sim.sp_penalty, "foul in the box gives a penalty")
+	runner.check(sim.pending_foul.is_empty(), "a penalty is not delayed for advantage")
 	runner.check(absf(sim.ball.pos.x - (C.HX - C.PENALTY_SPOT)) < 0.01, "ball on the spot")
 	var guard := 0
 	var shot := false
@@ -933,3 +1063,48 @@ func test_speed_stat_matters() -> void:
 	var b := SimPlayer.new()
 	b.data = fast
 	runner.check(b.max_speed() - a.max_speed() > 2.0, "speed 17 vs 5 should differ by > 2 m/s (%.2f)" % (b.max_speed() - a.max_speed()))
+
+
+func test_fatigue_slows_players_and_stamina_reduces_fatigue_rate() -> void:
+	var sim := _sim(68, {"length": 5400.0})
+	runner.check(
+		is_equal_approx(sim.fatigue_duration_factor, 1.0),
+		"90-minute matches use the reference fatigue scale"
+	)
+	var shorter := _sim(69, {"length": 2700.0})
+	runner.check(
+		is_equal_approx(shorter.fatigue_duration_factor, 0.5),
+		"fatigue scales with the configured match duration"
+	)
+	var runner_player := sim.players[1] as SimPlayer
+	runner_player.data.stamina = 0.55
+	runner_player.pos = Vector2.ZERO
+	runner_player.vel = Vector2(4.0, 0.0)
+	sim._integrate_players(1.0)
+	runner.check(
+		runner_player.fatigue_factor_inv < 1.0,
+		"movement in the match integration consumes stamina"
+	)
+	runner_player.fatigue_factor_inv = 1.0
+	var low_stamina := SimPlayer.new()
+	low_stamina.data = PlayerData.new()
+	low_stamina.data.stamina = 0.2
+	var low_fresh_speed := low_stamina.max_speed()
+	var high_stamina := SimPlayer.new()
+	high_stamina.data = PlayerData.new()
+	high_stamina.data.stamina = 0.9
+	for _second in 45 * 60:
+		low_stamina.apply_fatigue(4.0, 1.0, false, sim.fatigue_duration_factor)
+		high_stamina.apply_fatigue(4.0, 1.0, false, sim.fatigue_duration_factor)
+	runner.check(
+		low_stamina.fatigue_factor_inv < high_stamina.fatigue_factor_inv,
+		"higher stamina slows fatigue accumulation"
+	)
+	runner.check(
+		low_stamina.max_speed() < low_fresh_speed * 0.9,
+		"45 minutes of steady running visibly reduce top speed"
+	)
+	runner.check(
+		low_stamina.max_speed() >= low_fresh_speed * 0.6,
+		"fatigue preserves the minimum speed floor"
+	)

@@ -19,6 +19,7 @@ var human: int = -1            # human controller id, -1 = AI
 var slide_done: bool = false    # slide already hit something
 var steal_guard: float = 0.0    # fresh owner cannot be robbed while > 0
 var active: bool = true        # false = not on the pitch (practice mode)
+var fatigue_factor_inv: float = 1.0 # 1 = fresh; lower values reduce max speed, with a 60% floor
 
 # Buffered action (press before the ball arrives = first-time action)
 var buf_action: int = C.ACT_NONE
@@ -48,7 +49,28 @@ var gk_read_err: float = 0.0     # how far off the keeper reads the shot (metres
 
 
 func max_speed() -> float:
-	return C.BASE_SPEED + float(data.stat("spd")) * C.SPEED_PER_STAT
+	var fatigue_mul := 0.6 + 0.4 * fatigue_factor_inv
+	return (C.BASE_SPEED + float(data.stat("spd")) * C.SPEED_PER_STAT) * fatigue_mul
+
+
+func apply_fatigue(
+	distance: float,
+	dt: float,
+	carrying_ball: bool,
+	match_duration_factor: float
+) -> void:
+	## Distance and repeated sprinting drain stamina; higher-stamina players tire more slowly.
+	if data == null or distance <= 0.0 or dt <= 0.0:
+		return
+	var speed_ratio := clampf((distance / dt) / max_speed(), 0.0, 1.0)
+	var sprint_load := clampf((speed_ratio - 0.55) / 0.45, 0.0, 1.0)
+	var workload := 0.90 + sprint_load * sprint_load * 0.36
+	if carrying_ball:
+		workload += sprint_load * 0.06
+	var stamina := clampf(data.stamina, 0.01, 1.0)
+	var duration_factor := maxf(match_duration_factor, 0.0001)
+	var fatigue_loss := distance * 0.00003 * (2.0 - stamina) * workload / duration_factor
+	fatigue_factor_inv = clampf(fatigue_factor_inv - fatigue_loss, 0.01, 1.0)
 
 
 func accel() -> float:
@@ -65,7 +87,9 @@ func can_act() -> bool:
 
 
 func can_touch() -> bool:
-	return active and touch_cd <= 0.0 and (state == C.ST_RUN or state == C.ST_HOLD or state == C.ST_SLIDE or state == C.ST_DIVE)
+	return active and touch_cd <= 0.0 and (
+		state == C.ST_RUN or state == C.ST_HOLD or state == C.ST_SLIDE or state == C.ST_DIVE
+	)
 
 
 func set_state(s: int, t: float, sub: int = 0) -> void:

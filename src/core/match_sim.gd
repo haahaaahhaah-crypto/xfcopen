@@ -15,6 +15,7 @@ var phase: int = C.PH_KICKOFF
 var phase_t: float = 0.0
 var clock: float = 180.0       # seconds of play left (<= 0 and length <= 0 = untimed)
 var length: float = 180.0
+var fatigue_duration_factor: float = 1.0 # configured match seconds / a 90-minute reference match
 var overtime := false
 var needs_winner := false
 var ended_after_goal := false
@@ -26,6 +27,10 @@ var roleplay := false
 var auto_switch := true
 var fouls_on := true
 var cards := {}                # player index -> yellow cards
+var offside_enabled := true
+var offside_candidates := {}    # player index -> position when their team last played the ball
+var offside_exempt_touch_pending := false
+var pending_foul := {}          # foul details held briefly while advantage is played
 var sp_team := -1              # restart: team taking it
 var sp_type: int = C.RESTART_FREE_KICK
 var sp_spot := Vector2.ZERO
@@ -77,13 +82,18 @@ func setup(t0: TeamData, t1: TeamData, opts: Dictionary = {}) -> void:
 	rng.seed = int(opts.get("seed", 12345))
 	length = float(opts.get("length", 180.0))
 	clock = length
+	fatigue_duration_factor = maxf(length / 5400.0, 0.01) if length > 0.0 else 1.0
 	needs_winner = bool(opts.get("needs_winner", false))
 	difficulty = opts.get("difficulty", [1, 1]).duplicate()
 	practice = bool(opts.get("practice", false))
 	roleplay = bool(opts.get("roleplay", false))
 	auto_switch = bool(opts.get("auto_switch", true))
 	fouls_on = bool(opts.get("fouls", true)) and not practice
+	offside_enabled = bool(opts.get("offside", true)) and not practice
 	cards.clear()
+	offside_candidates.clear()
+	offside_exempt_touch_pending = false
+	pending_foul.clear()
 	penalty_lock = false
 	throw_in_pending = false
 	corner_pending = false
@@ -107,7 +117,7 @@ func setup(t0: TeamData, t1: TeamData, opts: Dictionary = {}) -> void:
 			pstats.append({"goals": 0, "assists": 0, "shots": 0, "tackles": 0, "saves": 0})
 	stats = []
 	for t in 2:
-		stats.append({"shots": 0, "on_target": 0, "tackles": 0, "saves": 0, "poss": 0, "fouls": 0, "yellow": 0, "red": 0})
+		stats.append({"shots": 0, "on_target": 0, "tackles": 0, "saves": 0, "poss": 0, "fouls": 0, "offsides": 0, "yellow": 0, "red": 0})
 	humans.clear()
 	for h in opts.get("humans", []):
 		humans.append({"id": int(h["id"]), "team": int(h["team"]), "player": -1, "input": InputFrame.new(), "switch_cd": 0.0})
@@ -186,6 +196,9 @@ func formation_spot(p: SimPlayer, kickoff: bool) -> Vector2:
 
 func start_kickoff(team: int) -> void:
 	kickoff_team = team
+	offside_candidates.clear()
+	offside_exempt_touch_pending = false
+	pending_foul.clear()
 	phase = C.PH_KICKOFF
 	phase_t = C.KICKOFF_DELAY
 	throw_in_pending = false
@@ -317,6 +330,7 @@ func tick(inputs: Dictionary = {}) -> void:
 
 
 func _full_time() -> void:
+	_finish_pending_advantage()
 	phase = C.PH_FULLTIME
 	events.append({"type": "fulltime"})
 
@@ -351,6 +365,8 @@ func _play_tick(dt: float) -> void:
 		if penalty_lock and h["player"] != sp_taker:
 			continue
 		_human_control(h, dt)
+		if phase != C.PH_PLAY:
+			return
 	for p in players:
 		var sp := p as SimPlayer
 		if not sp.active:
@@ -362,10 +378,14 @@ func _play_tick(dt: float) -> void:
 			_keeper_ai(sp, dt)
 		elif sp.human < 0:
 			TeamAI.think(self, sp, dt)
+		if phase != C.PH_PLAY:
+			return
 	for p in players:
 		var sp := p as SimPlayer
 		if sp.active:
 			_update_state(sp, dt)
+			if phase != C.PH_PLAY:
+				return
 	_integrate_players(dt)
 	# ball
 	if ball.owner >= 0:
@@ -383,14 +403,71 @@ func _play_tick(dt: float) -> void:
 		_goal_scored(0 if ball.in_goal > 0 else 1)
 		return
 	_aerials()
+	if phase != C.PH_PLAY:
+		return
 	_slides()
+	if phase != C.PH_PLAY:
+		return
 	_keeper_saves()
+	if phase != C.PH_PLAY:
+		return
 	_acquire()
+	if phase != C.PH_PLAY:
+		return
 	_steals(dt)
+	if phase != C.PH_PLAY:
+		return
+	_resolve_advantage(dt)
+	if phase != C.PH_PLAY:
+		return
 	var pt := possession_team()
 	if pt >= 0:
 		stats[pt]["poss"] += 1
 	_auto_switch()
+
+
+func _record_offside_candidates(kicker: SimPlayer) -> void:
+	if not offside_enabled or phase != C.PH_PLAY:
+		return
+	var team := kicker.team
+	var forward := attack_dir(team)
+	var defenders: Array = []
+	for so in team_players(1 - team):
+		var defender := so as SimPlayer
+		defenders.append(defender.pos.x * forward)
+	var ball_progress := ball.pos.x * forward
+	# In stripped-down practice/test setups with fewer than two defenders, use the goal line.
+	var defender_line := LeagueSoccerRules.second_last_defender_progress(defenders, C.HX)
+	var offside_line := maxf(ball_progress, defender_line)
+	for so in team_players(team):
+		var attacker := so as SimPlayer
+		if attacker.index == kicker.index:
+			continue
+		var progress := attacker.pos.x * forward
+		if LeagueSoccerRules.is_offside_position(progress, ball_progress, offside_line):
+			offside_candidates[attacker.index] = attacker.pos
+
+
+func _register_ball_touch(p: SimPlayer) -> bool:
+	## Evaluate a receiver against the last teammate's pass, then set the next offside line.
+	var has_offside_candidate := offside_enabled and phase == C.PH_PLAY and offside_candidates.has(p.index)
+	var offside_spot: Vector2 = offside_candidates.get(p.index, p.pos)
+	offside_candidates.clear()
+	ball.last_touch = p.index
+	if has_offside_candidate:
+		if not pending_foul.is_empty():
+			_recall_pending_foul()
+			return true
+		stats[p.team]["offsides"] += 1
+		events.append({"type": "offside", "by": p.index, "team": 1 - p.team, "spot": offside_spot})
+		events.append({"type": "whistle"})
+		start_restart(1 - p.team, offside_spot, C.RESTART_FREE_KICK)
+		return true
+	if offside_exempt_touch_pending:
+		offside_exempt_touch_pending = false
+		return false
+	_record_offside_candidates(p)
+	return false
 
 
 func _ball_out() -> void:
@@ -398,20 +475,30 @@ func _ball_out() -> void:
 	var last_team := -1
 	if ball.last_touch >= 0 and ball.last_touch < players.size():
 		last_team = (players[ball.last_touch] as SimPlayer).team
+	var restart_team := 0
+	var restart_type := C.RESTART_THROW_IN
+	var spot := Vector2.ZERO
 	if ball.out_axis == "touchline":
-		var team := 1 - last_team if last_team >= 0 else 0
-		var spot := Vector2(clampf(ball.out_at.x, -C.HX + 0.8, C.HX - 0.8), ball.out_side * (C.HZ - 0.15))
-		start_restart(team, spot, C.RESTART_THROW_IN)
-		return
-	if ball.out_axis == "goal_line":
+		restart_team = 1 - last_team if last_team >= 0 else 0
+		spot = Vector2(clampf(ball.out_at.x, -C.HX + 0.8, C.HX - 0.8), ball.out_side * (C.HZ - 0.15))
+	elif ball.out_axis == "goal_line":
 		var defending := 0 if ball.out_side < 0.0 else 1
 		var attacking := 1 - defending
 		if last_team == defending:
-			var spot := Vector2(ball.out_side * (C.HX - 0.7), signf(ball.out_at.y) * (C.HZ - 0.7))
-			start_restart(attacking, spot, C.RESTART_CORNER)
+			restart_team = attacking
+			restart_type = C.RESTART_CORNER
+			spot = Vector2(ball.out_side * (C.HX - 0.7), signf(ball.out_at.y) * (C.HZ - 0.7))
 		else:
-			var spot := Vector2(own_goal(defending).x + attack_dir(defending) * (C.GOAL_AREA_DEPTH * 0.5), 0.0)
-			start_restart(defending, spot, C.RESTART_GOAL_KICK)
+			restart_team = defending
+			restart_type = C.RESTART_GOAL_KICK
+			spot = Vector2(own_goal(defending).x + attack_dir(defending) * (C.GOAL_AREA_DEPTH * 0.5), 0.0)
+	if not pending_foul.is_empty():
+		if restart_team == int(pending_foul["team"]):
+			_finish_pending_advantage()
+		else:
+			_recall_pending_foul()
+			return
+	start_restart(restart_team, spot, restart_type)
 
 
 var presser := [-1, -1]          # per team: the one player who goes for the ball
@@ -714,6 +801,8 @@ func take_throw_in(p: SimPlayer, high: bool = false, hint: Vector2 = Vector2.ZER
 		at = sp_spot + fallback_dir * (24.0 if high else 9.0) + Vector2(attack_dir(p.team) * (5.0 if high else 0.0), 0.0)
 	at.x = clampf(at.x, -C.HX + 1.0, C.HX - 1.0)
 	at.y = clampf(at.y, -C.HZ + 1.0, C.HZ - 1.0)
+	if _register_ball_touch(p):
+		return
 	var launch := sp_spot + inward * 0.45
 	launch.x = clampf(launch.x, -C.HX + 0.5, C.HX - 0.5)
 	launch.y = clampf(launch.y, -C.HZ + 0.5, C.HZ - 0.5)
@@ -825,6 +914,8 @@ func kick(p: SimPlayer, v: Vector3, kind: String) -> void:
 
 func _release_kick(p: SimPlayer, v: Vector3, kind: String) -> void:
 	ball.owner = -1
+	if not _instant_kick and _register_ball_touch(p):
+		return
 	if v.length() > C.BALL_MAX_SPEED:
 		v = v.normalized() * C.BALL_MAX_SPEED
 	ball.vel = v
@@ -1070,10 +1161,12 @@ func _integrate_players(dt: float) -> void:
 		var p := sp as SimPlayer
 		if not p.active:
 			continue
+		var before := p.pos
 		p.pos += p.vel * dt
 		if p.state != C.ST_SLIDE and p.state != C.ST_DIVE:
 			p.update_facing(dt)
 		_clamp_player(p)
+		p.apply_fatigue(p.pos.distance_to(before), dt, ball.owner == p.index, fatigue_duration_factor)
 	# separation
 	for i in players.size():
 		var a := players[i] as SimPlayer
@@ -1245,7 +1338,8 @@ func _resolve_player_ball_contact(previous_pos: Vector3) -> void:
 	ball.pos = Vector3(resolved_flat.x, maxf(best_contact.y, C.BALL_R), resolved_flat.y)
 	if ball.last_touch >= 0 and (players[ball.last_touch] as SimPlayer).team != best.team:
 		pass_from = -1
-	ball.last_touch = best.index
+	if _register_ball_touch(best):
+		return
 	touch_id += 1
 	best.touch_cd = maxf(best.touch_cd, C.TOUCH_COOLDOWN)
 	pass_target = -1
@@ -1296,7 +1390,8 @@ func _acquire() -> void:
 			v -= n * vn * 1.4
 		v *= 0.55
 		ball.vel = Vector3(v.x, absf(ball.vel.y) * 0.3 + 1.0, v.y)
-		ball.last_touch = p.index
+		if _register_ball_touch(p):
+			return
 		touch_id += 1
 		p.touch_cd = 0.2
 		pass_target = -1
@@ -1308,16 +1403,22 @@ func _acquire() -> void:
 func _first_time(p: SimPlayer) -> bool:
 	## Buffered first-time action (pressed before the ball arrived). Returns true if used.
 	if p.buf_action == C.ACT_SHOOT:
+		if _register_ball_touch(p):
+			return true
 		ball.owner = p.index
 		shoot(p, p.buf_dir, 0.75, 999.0, true, p.buf_height)
 		return true
 	if p.buf_action == C.ACT_PASS:
 		var t := choose_pass_target(p, p.buf_dir)
 		if t >= 0:
+			if _register_ball_touch(p):
+				return true
 			ball.owner = p.index
 			pass_to(p, players[t], true)
 			return true
 	if p.buf_action == C.ACT_LOB:
+		if _register_ball_touch(p):
+			return true
 		var lt := choose_pass_target(p, p.buf_dir, true)
 		ball.owner = p.index
 		if lt >= 0:
@@ -1328,10 +1429,15 @@ func _first_time(p: SimPlayer) -> bool:
 	return false
 
 
-func _gain(p: SimPlayer) -> void:
+func _gain(p: SimPlayer) -> bool:
 	var prev := possession_team()
+	var previous_touch_team := -1
+	if ball.last_touch >= 0 and ball.last_touch < players.size():
+		previous_touch_team = (players[ball.last_touch] as SimPlayer).team
+	if _register_ball_touch(p):
+		return false
 	ball.owner = p.index
-	if ball.last_touch >= 0 and (players[ball.last_touch] as SimPlayer).team != p.team:
+	if previous_touch_team >= 0 and previous_touch_team != p.team:
 		pass_from = -1
 	ball.last_touch = p.index
 	ball.vel = Vector3.ZERO
@@ -1341,6 +1447,7 @@ func _gain(p: SimPlayer) -> void:
 	pass_t = 0.0
 	if prev != p.team:
 		events.append({"type": "control", "by": p.index})
+	return true
 
 
 func _steals(dt: float) -> void:
@@ -1362,7 +1469,8 @@ func _steals(dt: float) -> void:
 		var rate := C.STEAL_RATE * mult * att / dfn
 		if rng.randf() < 1.0 - exp(-rate * dt):
 			c.touch_cd = 0.4
-			_gain(o)
+			if not _gain(o):
+				return
 			o.steal_guard = 0.5
 			stats[o.team]["tackles"] += 1
 			pstats[o.index]["tackles"] += 1
@@ -1397,7 +1505,8 @@ func _slides() -> void:
 			var spd := 7.0 + p.data.stat("tkl") * 0.25
 			ball.owner = -1
 			ball.vel = Vector3(dir.x * spd, 1.2, dir.y * spd)
-			ball.last_touch = p.index
+			if _register_ball_touch(p):
+				return
 			touch_id += 1
 			pass_target = -1
 			pass_t = 0.0
@@ -1426,6 +1535,9 @@ func _slides() -> void:
 # ------------------------------------------------------------------ fouls and set pieces
 
 func _foul(offender: SimPlayer, victim: SimPlayer, from_behind: bool) -> void:
+	if not pending_foul.is_empty():
+		_recall_pending_foul()
+		return
 	var team := victim.team
 	var spot := ball_flat() if ball.owner == victim.index else victim.pos
 	stats[offender.team]["fouls"] += 1
@@ -1442,18 +1554,91 @@ func _foul(offender: SimPlayer, victim: SimPlayer, from_behind: bool) -> void:
 					covered = true
 			if not covered:
 				card = "red"
-	if card == "yellow":
-		cards[offender.index] = int(cards.get(offender.index, 0)) + 1
-		stats[offender.team]["yellow"] += 1
-		if cards[offender.index] >= 2:
-			card = "second_yellow"
 	var og := own_goal(offender.team)
 	var penalty := absf(spot.x - og.x) < C.BOX_DEPTH and absf(spot.y) < C.BOX_HW
-	events.append({"type": "foul", "by": offender.index, "victim": victim.index, "card": card, "penalty": penalty})
-	if card == "red" or card == "second_yellow":
+	var second_yellow := card == "yellow" and int(cards.get(offender.index, 0)) >= 1
+	var can_play_advantage := ball.owner == victim.index and not penalty and card != "red" and not second_yellow
+	if can_play_advantage:
+		pending_foul = {
+			"offender": offender.index,
+			"victim": victim.index,
+			"team": team,
+			"spot": spot,
+			"card": card,
+			"penalty": penalty,
+			"started": time_played,
+		}
+		events.append({"type": "advantage", "by": offender.index, "victim": victim.index})
+		return
+	_apply_foul({
+		"offender": offender.index,
+		"victim": victim.index,
+		"team": team,
+		"spot": spot,
+		"card": card,
+		"penalty": penalty,
+	})
+
+
+func _issue_foul_card(offender: SimPlayer, card: String) -> String:
+	var final_card := card
+	if final_card == "yellow":
+		var yellow_count := int(cards.get(offender.index, 0)) + 1
+		cards[offender.index] = yellow_count
+		stats[offender.team]["yellow"] += 1
+		if yellow_count >= 2:
+			final_card = "second_yellow"
+	if final_card == "red" or final_card == "second_yellow":
 		stats[offender.team]["red"] += 1
 		_send_off(offender)
+	return final_card
+
+
+func _apply_foul(details: Dictionary) -> void:
+	var offender := players[int(details["offender"])] as SimPlayer
+	var victim := players[int(details["victim"])] as SimPlayer
+	var card := _issue_foul_card(offender, str(details["card"]))
+	var team := int(details["team"])
+	var spot: Vector2 = details["spot"]
+	var penalty := bool(details["penalty"])
+	events.append({"type": "foul", "by": offender.index, "victim": victim.index, "card": card, "penalty": penalty})
 	start_setpiece(team, spot, penalty)
+
+
+func _resolve_advantage(dt: float) -> void:
+	if pending_foul.is_empty():
+		return
+	var team := int(pending_foul["team"])
+	var elapsed := maxf(0.0, time_played + dt - float(pending_foul["started"]))
+	var current_team := possession_team()
+	if current_team < 0 and ball.last_touch >= 0 and ball.last_touch < players.size():
+		current_team = (players[ball.last_touch] as SimPlayer).team
+	var decision := LeagueSoccerRules.evaluate_advantage(elapsed, current_team != team)
+	match decision:
+		LeagueSoccerRules.AdvantageDecision.RECALL_FOUL:
+			_recall_pending_foul()
+		LeagueSoccerRules.AdvantageDecision.PLAYED_OUT:
+			_finish_pending_advantage()
+
+
+func _recall_pending_foul() -> void:
+	if pending_foul.is_empty():
+		return
+	var details := pending_foul.duplicate(true)
+	pending_foul.clear()
+	_apply_foul(details)
+
+
+func _finish_pending_advantage() -> void:
+	if pending_foul.is_empty():
+		return
+	var details := pending_foul.duplicate(true)
+	pending_foul.clear()
+	var offender := players[int(details["offender"])] as SimPlayer
+	var card := _issue_foul_card(offender, str(details["card"]))
+	if card != "":
+		events.append({"type": "card", "by": offender.index, "card": card})
+	events.append({"type": "advantage_played", "team": int(details["team"])})
 
 
 func _send_off(p: SimPlayer) -> void:
@@ -1478,6 +1663,9 @@ func start_setpiece(team: int, spot: Vector2, penalty: bool) -> void:
 func start_restart(team: int, spot: Vector2, restart: int) -> void:
 	phase = C.PH_SETPIECE
 	phase_t = C.SETPIECE_DELAY + (0.6 if restart == C.RESTART_PENALTY else 0.0)
+	offside_candidates.clear()
+	offside_exempt_touch_pending = LeagueSoccerRules.is_offside_exempt_restart(restart)
+	pending_foul.clear()
 	sp_team = team
 	sp_type = restart
 	sp_penalty = restart == C.RESTART_PENALTY
@@ -1646,6 +1834,8 @@ func _aerials() -> void:
 		var dir := _noise_dir(d.normalized(), sigma)
 		p.facing = to_goal if kind != AER_BICYCLE else -to_goal
 		kick(p, Vector3(dir.x * speed, vy, dir.y * speed), "aerial")
+		if phase != C.PH_PLAY:
+			return
 		p.set_state(C.ST_AERIAL, C.AERIAL_TIME, kind)
 		if is_shot:
 			_register_shot(p)
@@ -1808,7 +1998,8 @@ func _keeper_saves() -> void:
 				var out := Vector3(dirx * speed * rng.randf_range(0.25, 0.45), rng.randf_range(2.5, 6.0), side * rng.randf_range(3.0, 8.0))
 				ball.vel = out
 				ball.pos = Vector3(p.pos.x + dirx * 0.45, ball.pos.y, ball.pos.z)
-				ball.last_touch = p.index
+				if _register_ball_touch(p):
+					return
 				touch_id += 1
 				p.touch_cd = 0.4
 				pass_target = -1
@@ -1823,6 +2014,8 @@ func _keeper_saves() -> void:
 
 
 func _catch(p: SimPlayer) -> void:
+	if _register_ball_touch(p):
+		return
 	ball.owner = p.index
 	ball.last_touch = p.index
 	ball.vel = Vector3.ZERO
@@ -1837,6 +2030,12 @@ func _catch(p: SimPlayer) -> void:
 # ------------------------------------------------------------------ goals
 
 func _goal_scored(team: int) -> void:
+	if not pending_foul.is_empty():
+		if int(pending_foul["team"]) == team:
+			_finish_pending_advantage()
+		else:
+			_recall_pending_foul()
+			return
 	score[team] += 1
 	var scorer := ball.last_touch
 	var own := scorer >= 0 and (players[scorer] as SimPlayer).team != team
