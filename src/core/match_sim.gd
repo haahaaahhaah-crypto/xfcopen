@@ -66,9 +66,7 @@ var replay_head: int = 0
 
 const PATH_N := 40
 const PATH_DT := 0.05
-# Match-duration normalization follows the source tuning's five-to-ninety-minute range.
 const FATIGUE_REFERENCE_DURATION_SECONDS := 90.0 * 60.0
-const FATIGUE_MIN_DURATION_SECONDS := 5.0 * 60.0
 
 const DIFF := [
 	{"react": 0.50, "shoot": 0.35, "tackle": 0.35, "aim": 1.6, "steal": 0.6, "gk": -0.10, "onetouch": 0.1, "pace": 0.88},
@@ -87,7 +85,7 @@ func setup(t0: TeamData, t1: TeamData, opts: Dictionary = {}) -> void:
 	clock = length
 	fatigue_duration_factor = 1.0
 	if length > 0.0:
-		fatigue_duration_factor = maxf(length, FATIGUE_MIN_DURATION_SECONDS) / FATIGUE_REFERENCE_DURATION_SECONDS
+		fatigue_duration_factor = maxf(length / FATIGUE_REFERENCE_DURATION_SECONDS, 0.01)
 	needs_winner = bool(opts.get("needs_winner", false))
 	difficulty = opts.get("difficulty", [1, 1]).duplicate()
 	practice = bool(opts.get("practice", false))
