@@ -1076,6 +1076,11 @@ func test_fatigue_slows_players_and_stamina_reduces_fatigue_rate() -> void:
 		is_equal_approx(shorter.fatigue_duration_factor, 0.5),
 		"fatigue scales with the configured match duration"
 	)
+	var arcade := _sim(70, {"length": 120.0})
+	runner.check(
+		is_equal_approx(arcade.fatigue_duration_factor, 5.0 / 90.0),
+		"short arcade matches respect the source's five-minute fatigue floor"
+	)
 	var runner_player := sim.players[1] as SimPlayer
 	runner_player.data.stamina = 0.55
 	runner_player.pos = Vector2.ZERO
