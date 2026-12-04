@@ -172,7 +172,7 @@ func _loading_card() -> Control:
 
 
 func world_teams() -> Array:
-	## The 64 clubs used for exhibition matches (custom CSV league if present).
+	## The 64 built-in or custom-CSV clubs used for league export and exhibition.
 	if _world.is_empty():
 		var lg := LeagueIO.import_league() if LeagueIO.has_league() else {}
 		if lg.has("teams"):
@@ -180,6 +180,13 @@ func world_teams() -> Array:
 		else:
 			_world = Career.create(2026).teams
 	return _world
+
+
+func exhibition_teams() -> Array:
+	## The classic source-data clubs lead the selector; standard/custom clubs remain available too.
+	var out := LeagueSoccerPack.teams()
+	out.append_array(world_teams())
+	return out
 
 
 func reload_world() -> void:

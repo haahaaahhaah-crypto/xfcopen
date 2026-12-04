@@ -68,6 +68,8 @@ static func make_player(rng: RandomNumberGenerator, role: String, mean: float, n
 		p.stats[k] = clampi(int(roundf(v)), C.STAT_MIN, C.STAT_MAX)
 	for k in ROLE_FOCUS[role]:
 		p.stats[k] = clampi(p.stats[k] + 1, C.STAT_MIN, C.STAT_MAX)
+	var stamina_mean := 0.55 + (mean - 9.0) * 0.02
+	p.stamina = clampf(stamina_mean + rng.randfn(0.0, 0.12), 0.2, 0.95)
 	p.skin = rng.randi() % SKIN_TONES
 	p.hair = rng.randi() % HAIR_STYLES
 	p.hair_color = rng.randi() % HAIR_COLORS
@@ -91,11 +93,15 @@ static func make_team(rng: RandomNumberGenerator, id: int, name: String, mean: f
 			break
 	t.color1 = c1
 	t.color2 = c2
-	t.formation = TeamData.FORMATION_ORDER[rng.randi() % 3]
-	var numbers := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 17, 19, 23]
-	for i in 6:
+	t.formation = TeamData.FORMATION_ORDER[rng.randi() % TeamData.FORMATION_ORDER.size()]
+	var numbers := [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 17, 19, 23, 25]
+	for i in C.PLAYERS_PER_TEAM:
 		var role := t.role_of(i)
-		var num: int = 1 if i == 0 else numbers[1 + rng.randi() % (numbers.size() - 1)]
+		var num := 1
+		if i > 0:
+			var pick := rng.randi_range(0, numbers.size() - 1)
+			num = numbers[pick]
+			numbers.remove_at(pick)
 		t.players.append(make_player(rng, role, mean, num))
 	return t
 

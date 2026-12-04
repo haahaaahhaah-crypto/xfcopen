@@ -1,6 +1,6 @@
 class_name TouchControls
 extends Control
-## On-screen controls for touch screens: a floating stick (or phone tilt) on the left half,
+## On-screen controls for touch screens: a fixed stick (or phone tilt) on the left half,
 ## four action buttons in a thumb arc on the right, switch and pause buttons.
 ## Writes into VirtualPads under `device` ("touch" in a match, "remote" in controller mode).
 ## Multi-touch: every finger is tracked by its index.
@@ -22,8 +22,6 @@ var tilt := false
 var radius := 62.0                 # action button radius (px, before scale)
 var stick_r := 90.0
 var stick_finger := -1
-var stick_origin := Vector2.ZERO
-var stick_pos := Vector2.ZERO
 var fingers := {}                  # finger index -> action id
 var _font: Font
 
@@ -61,6 +59,32 @@ func _safe_right() -> float:
 	if safe.size.x <= 0 or scr.x <= 0:
 		return 0.0
 	return float(scr.x - safe.end.x) * size.x / float(scr.x)
+
+
+func _safe_left() -> float:
+	var safe := DisplayServer.get_display_safe_area()
+	var scr := DisplayServer.screen_get_size()
+	if safe.size.x <= 0 or scr.x <= 0:
+		return 0.0
+	return float(safe.position.x) * size.x / float(scr.x)
+
+
+func _safe_bottom() -> float:
+	var safe := DisplayServer.get_display_safe_area()
+	var scr := DisplayServer.screen_get_size()
+	if safe.size.y <= 0 or scr.y <= 0:
+		return 0.0
+	return float(scr.y - safe.end.y) * size.y / float(scr.y)
+
+
+func _stick_radius() -> float:
+	var short := minf(size.x, size.y)
+	return stick_r * scale_k * clampf(short / 720.0, 0.75, 1.6)
+
+
+func _stick_center() -> Vector2:
+	var r := _stick_radius()
+	return Vector2(_safe_left() + r * 1.45, size.y - _safe_bottom() - r * 1.45)
 
 
 func _small_buttons() -> Array:
@@ -103,8 +127,9 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			elif t.position.x < size.x * 0.5 and stick_finger < 0 and not tilt:
 				stick_finger = t.index
-				stick_origin = t.position
-				stick_pos = t.position
+				var offset := (t.position - _stick_center()).limit_length(_stick_radius())
+				VirtualPads.set_move(device, offset / maxf(_stick_radius(), 1.0) if offset.length() > 0.0 else Vector2.ZERO)
+				queue_redraw()
 				get_viewport().set_input_as_handled()
 		else:
 			if fingers.has(t.index):
@@ -120,14 +145,9 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
 		if d.index == stick_finger:
-			stick_pos = d.position
-			var v := stick_pos - stick_origin
-			var sr := stick_r * scale_k
-			if v.length() > sr:
-				# floating stick: the base follows the finger when it runs away
-				stick_origin = stick_pos - v.normalized() * sr
-				v = stick_pos - stick_origin
-			var m := v / sr
+			var sr := _stick_radius()
+			var offset := (d.position - _stick_center()).limit_length(sr)
+			var m := offset / maxf(sr, 1.0)
 			VirtualPads.set_move(device, m if m.length() > 0.12 else Vector2.ZERO)
 			queue_redraw()
 			get_viewport().set_input_as_handled()
@@ -146,18 +166,19 @@ func _draw() -> void:
 	if tilt:
 		var c := Vector2(r * 2.2, size.y - r * 2.2)
 		draw_arc(c, r * 1.2, 0, TAU, 48, Color(1, 1, 1, a * 0.35), 3.0, true)
-		var mv: Vector2 = VirtualPads.get_pad(device)["move"]
-		draw_circle(c + mv * r * 1.2, r * 0.35, Color(1, 1, 1, a * 0.6))
+		var tilt_move: Vector2 = VirtualPads.get_pad(device)["move"]
+		draw_circle(c + tilt_move * r * 1.2, r * 0.35, Color(1, 1, 1, a * 0.6))
 		_text(c + Vector2(0, r * 1.75), "TILT", r * 0.3, Color(1, 1, 1, a))
-	elif stick_finger >= 0:
-		var sr := stick_r * scale_k
-		draw_circle(stick_origin, sr, Color(1, 1, 1, a * 0.18))
-		draw_arc(stick_origin, sr, 0, TAU, 48, Color(1, 1, 1, a * 0.5), 3.0, true)
-		draw_circle(stick_pos, sr * 0.45, Color(1, 1, 1, a * 0.7))
 	else:
-		var hint := Vector2(r * 2.3, size.y - r * 2.3)
-		draw_arc(hint, stick_r * scale_k, 0, TAU, 48, Color(1, 1, 1, a * 0.22), 2.0, true)
-		_text(hint, "MOVE", r * 0.28, Color(1, 1, 1, a * 0.5))
+		# Fixed base: it never follows the thumb, so direction and reach stay predictable.
+		var c := _stick_center()
+		var sr := _stick_radius()
+		var stick_move: Vector2 = VirtualPads.get_pad(device)["move"]
+		draw_circle(c, sr, Color(1, 1, 1, a * 0.18))
+		draw_arc(c, sr, 0, TAU, 48, Color(1, 1, 1, a * 0.5), 3.0, true)
+		draw_circle(c + stick_move * sr, sr * 0.43, Color(1, 1, 1, a * (0.72 if stick_finger >= 0 else 0.42)))
+		if stick_finger < 0:
+			_text(c, "MOVE", r * 0.28, Color(1, 1, 1, a * 0.5))
 	var held := VirtualPads.get_pad(device)
 	for i in ACTIONS.size():
 		var id: String = ACTIONS[i][0]

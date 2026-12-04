@@ -2,9 +2,9 @@ class_name TeamAI
 extends RefCounted
 ## Outfield decision making for players without a human controller.
 ## Team shape: a block that slides with the ball, roles keep their lanes and depth,
-## one player presses, one covers, the rest hold zones and mark runners inside them.
+## one primary player presses, nearby support can join loose-ball chases, and the rest hold zones.
 
-const SPACING := 8.0         # wanted distance between team-mates in the shape
+const SPACING := 9.0        # maintain usable lanes with ten outfielders per side
 
 
 static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
@@ -24,6 +24,8 @@ static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
 	var spread := true
 	var is_presser: bool = sim.presser[p.team] == p.index
 	var is_cover: bool = sim.cover[p.team] == p.index
+	var supporting_own_pass := sim.pass_target >= 0 and (sim.players[sim.pass_target] as SimPlayer).team == p.team
+	var support_press := owner < 0 and not supporting_own_pass and sim.chase_rank(p) == 1 and p.pos.distance_to(bf) < 12.0
 	if team_has:
 		target = attack_spot(sim, p)
 	elif sim.pass_target == p.index and owner < 0:
@@ -31,14 +33,14 @@ static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
 		mul = 1.0
 		spread = false
 		_maybe_first_time(sim, p, lvl)
-	elif owner < 0 and sim.pass_target >= 0 and (sim.players[sim.pass_target] as SimPlayer).team == p.team:
+	elif owner < 0 and sim.pass_target >= 0 and (sim.players[sim.pass_target] as SimPlayer).team == p.team and not support_press:
 		# a team-mate is about to receive: keep the shape instead of running at the ball
 		target = attack_spot(sim, p)
-	elif is_presser:
+	elif is_presser or support_press:
 		target = sim.intercept_point(p)
 		mul = float(lvl["pace"])
 		spread = false
-		if opp_has:
+		if opp_has and is_presser:
 			var c := sim.players[owner] as SimPlayer
 			var d := p.pos.distance_to(c.pos)
 			var from_behind := (c.pos - p.pos).dot(c.facing) > 0.2
@@ -46,7 +48,7 @@ static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
 				if sim.rng.randf() < float(lvl["tackle"]) * dt:
 					sim.start_slide(p, c.pos + c.vel * 0.15 - p.pos)
 					return
-	elif is_cover and p.pos.distance_to(bf) < 18.0:
+	elif is_cover and p.pos.distance_to(bf) < 24.0:
 		# cover: goal-side of the ball, 5 m behind the presser, on the inside lane
 		var g := sim.own_goal(p.team)
 		target = bf + (g - bf).normalized() * minf(5.0, bf.distance_to(g) * 0.45)
@@ -60,8 +62,8 @@ static func think(sim: MatchSim, p: SimPlayer, dt: float) -> void:
 	if owner < 0 and sim.ball.pos.y > 0.7 and p.buf_action == C.ACT_NONE:
 		var d2 := p.pos.distance_to(bf)
 		if d2 < 2.2 and sim.ball.vel.y < 1.0 and sim.rng.randf() < 0.08:
-			var near_goal := p.pos.distance_to(sim.goal_pos(p.team)) < 14.0
-			var near_own := p.pos.distance_to(sim.own_goal(p.team)) < 12.0
+			var near_goal := p.pos.distance_to(sim.goal_pos(p.team)) < 20.0
+			var near_own := p.pos.distance_to(sim.own_goal(p.team)) < 16.0
 			if near_goal or near_own:
 				p.buffer(C.ACT_AERIAL, Vector2.ZERO)
 	_move_to(p, target, dt, mul)
@@ -81,7 +83,7 @@ static func _maybe_first_time(sim: MatchSim, p: SimPlayer, lvl: Dictionary) -> v
 		return
 	var dg := p.pos.distance_to(sim.goal_pos(p.team))
 	var db := p.pos.distance_to(sim.ball_flat())
-	if dg < 11.0 and db < 4.0 and sim.rng.randf() < float(lvl["onetouch"]) * 0.2:
+	if dg < 18.0 and db < 4.0 and sim.rng.randf() < float(lvl["onetouch"]) * 0.2:
 		p.buffer(C.ACT_SHOOT, Vector2.ZERO)
 
 
@@ -142,11 +144,11 @@ static func attack_spot(sim: MatchSim, p: SimPlayer) -> Vector2:
 			var side := signf(p.pos.y - c.pos.y)
 			if side == 0.0:
 				side = 1.0
-			var a := c.pos + Vector2(dirx * 6.0, side * 6.0)
+			var a := c.pos + Vector2(dirx * 12.0, side * 10.0)
 			if sim.lane_open(c.pos, a, p.team) > 1.2:
 				spot = a
 			else:
-				spot = c.pos + Vector2(-dirx * 2.0, side * 6.5)
+				spot = c.pos + Vector2(-dirx * 5.0, side * 10.0)
 	return spot
 
 
@@ -197,6 +199,12 @@ static func defend_spot(sim: MatchSim, p: SimPlayer) -> Vector2:
 
 
 static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) -> void:
+	if sim.throw_in_pending and p.index == sim.sp_taker:
+		sim.take_throw_in(p, false)
+		return
+	if sim.corner_pending and p.index == sim.sp_taker:
+		sim.take_corner(p, true, Vector2.ZERO, sim.rng.randf_range(0.55, 0.85))
+		return
 	if sim.penalty_lock:
 		# penalty: compose, then shoot
 		p.steer(Vector2.ZERO, dt)
@@ -207,7 +215,7 @@ static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) ->
 	var to_goal := g - p.pos
 	var dist_goal := to_goal.length()
 	var dirx := sim.attack_dir(p.team)
-	# dribble direction: to goal, away from opponents and boards
+	# Dribble toward goal while avoiding opponents and staying inside the touchlines.
 	var dir := to_goal.normalized()
 	var pressure := 99.0
 	for so in sim.team_players(1 - p.team):
@@ -229,34 +237,42 @@ static func _carrier(sim: MatchSim, p: SimPlayer, dt: float, lvl: Dictionary) ->
 	p.think_t = float(lvl["react"]) * sim.rng.randf_range(0.7, 1.3)
 	var rng := sim.rng
 	# shoot
-	var shoot_range := 9.5 + p.data.stat("sht") * 0.3
-	var angle_ok := absf(p.pos.y) < 8.0 or dist_goal < 9.0
+	var shoot_range := 18.0 + p.data.stat("sht") * 0.5
+	var angle_ok := absf(p.pos.y) < 16.0 or dist_goal < 17.0
 	if dist_goal < shoot_range and angle_ok:
-		var want := float(lvl["shoot"]) * (1.3 - dist_goal / shoot_range)
+		var want := float(lvl["shoot"]) * (1.4 - dist_goal / shoot_range)
 		if pressure < 2.0:
 			want += 0.25
 		if rng.randf() < want:
 			sim.shoot(p, Vector2.ZERO, rng.randf_range(0.7, 1.0))
 			return
-	# pass: forward and open first, the safe ball under pressure
-	var t := sim.choose_pass_target(p, Vector2.ZERO, true)
-	if t >= 0:
-		var q := sim.players[t] as SimPlayer
+	# Normal passes stay short; lofts are reserved for a distant runner or a pressured clear.
+	var short_t := sim.choose_pass_target(p, Vector2.ZERO, false)
+	var long_t := sim.choose_pass_target(p, Vector2.ZERO, true)
+	var wide := absf(p.pos.y) > C.HZ * 0.45 and (p.pos.x * dirx) > C.HX * 0.45
+	if short_t >= 0:
+		var q := sim.players[short_t] as SimPlayer
 		var open := sim.lane_open(p.pos, q.pos, p.team)
 		var gain := (q.pos.x - p.pos.x) * dirx
-		var wide := absf(p.pos.y) > C.HZ * 0.45 and (p.pos.x * dirx) > C.HX * 0.45
-		if wide and absf(q.pos.y) < C.GOAL_HW * 2.0 and (q.pos.x * dirx) > C.HX * 0.5 and rng.randf() < 0.3:
-			sim.lob_to(p, q.pos + q.vel * 0.7, t)
-			return
+		if wide and long_t >= 0:
+			var wide_runner := sim.players[long_t] as SimPlayer
+			if absf(wide_runner.pos.y) < C.GOAL_HW * 2.0 and (wide_runner.pos.x * dirx) > C.HX * 0.5 and rng.randf() < 0.3:
+				sim.lob_to(p, wide_runner.pos + wide_runner.vel * 0.7, long_t)
+				return
 		if pressure < 3.0 and rng.randf() < 0.8:
-			if open < 0.8 and not q.is_gk() and rng.randf() < 0.4:
-				sim.lob_to(p, q.pos, t)
+			if open < 0.8 and long_t >= 0 and rng.randf() < 0.55:
+				var pressure_runner := sim.players[long_t] as SimPlayer
+				sim.lob_to(p, pressure_runner.pos + pressure_runner.vel * 0.6, long_t)
 			else:
 				sim.pass_to(p, q)
 			return
 		if gain > 2.0 and open > 1.6 and rng.randf() < 0.55:
 			sim.pass_to(p, q)
 			return
+	if long_t >= 0 and pressure < 4.0 and rng.randf() < 0.25:
+		var counter_runner := sim.players[long_t] as SimPlayer
+		sim.lob_to(p, counter_runner.pos + counter_runner.vel * 0.6, long_t)
+		return
 	# deep in own half under pressure: clear it
 	if (p.pos.x * dirx) < -C.HX * 0.6 and pressure < 1.5 and rng.randf() < 0.5:
-		sim.lob_to(p, p.pos + Vector2(dirx * 18.0, rng.randf_range(-6.0, 6.0)), -1)
+		sim.lob_to(p, p.pos + Vector2(dirx * 28.0, rng.randf_range(-10.0, 10.0)), -1)

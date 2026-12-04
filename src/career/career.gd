@@ -253,14 +253,15 @@ func _credit_sim_stats(tid: int, gf: int, ga: int) -> void:
 
 func _weighted_player(t: TeamData, key: String, outfield: bool) -> PlayerData:
 	var total := 0.0
-	for i in range(1 if outfield else 0, 6):
+	var first := 1 if outfield else 0
+	for i in range(first, t.players.size()):
 		total += pow(float((t.players[i] as PlayerData).stat(key)), 1.5)
 	var r := rng.randf() * total
-	for i in range(1 if outfield else 0, 6):
+	for i in range(first, t.players.size()):
 		r -= pow(float((t.players[i] as PlayerData).stat(key)), 1.5)
 		if r <= 0.0:
 			return t.players[i]
-	return t.players[5]
+	return t.players.back() as PlayerData
 
 
 func _apply_table(d: int, h: int, a: int, gh: int, ga: int) -> void:
@@ -289,7 +290,7 @@ func _apply_table(d: int, h: int, a: int, gh: int, ga: int) -> void:
 
 
 ## Records the user's match (from MatchView result) and simulates the rest of the matchday/stage.
-## `result` needs "score" [home, away] and optionally "pstats" (12 entries, home 0..5, away 6..11).
+## `result` needs "score" [home, away] and optionally "pstats" (22 entries, home 0..10, away 11..21).
 func record_user_match(result: Dictionary) -> Dictionary:
 	var fx := next_user_fixture()
 	if fx.is_empty():
@@ -305,11 +306,11 @@ func record_user_match(result: Dictionary) -> Dictionary:
 	var ps: Array = result.get("pstats", [])
 	for side in 2:
 		var t: TeamData = teams[h if side == 0 else a]
-		for i in 6:
+		for i in C.PLAYERS_PER_TEAM:
 			var pd: PlayerData = t.players[i]
 			pd.count("apps")
-			if ps.size() == 12 and not result.get("aborted", false):
-				var st: Dictionary = ps[side * 6 + i]
+			if ps.size() == C.PLAYERS_PER_TEAM * 2 and not result.get("aborted", false):
+				var st: Dictionary = ps[side * C.PLAYERS_PER_TEAM + i]
 				for k in ["goals", "assists", "shots", "tackles", "saves"]:
 					pd.count(k, int(st.get(k, 0)))
 	var user_home := h == user_team
@@ -462,7 +463,7 @@ func _ai_offseason() -> void:
 			if tid == user_team:
 				continue
 			var t: TeamData = teams[tid]
-			for i in 6:
+			for i in t.players.size():
 				var pd: PlayerData = t.players[i]
 				for k in C.STAT_KEYS:
 					var target: float = DIV_MEANS[d]
@@ -518,9 +519,9 @@ static func auto_stat(pd: PlayerData, role: String) -> String:
 
 
 func apply_upgrades(choices: Array, level: int) -> void:
-	## choices[i] = stat key for player i (6 entries). Empty string = auto.
+	## choices[i] = stat key for player i (11 entries). Empty string = auto.
 	var t := user()
-	for i in 6:
+	for i in C.PLAYERS_PER_TEAM:
 		var key: String = choices[i] if i < choices.size() else ""
 		if key == "":
 			key = auto_stat(t.players[i], t.role_of(i))

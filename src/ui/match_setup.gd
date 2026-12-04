@@ -13,6 +13,7 @@ var cam_i := 0
 var roleplay := false
 var home_info: Label
 var away_info: Label
+var roster_dialog: AcceptDialog
 
 const LENGTHS := [120.0, 180.0, 300.0, 600.0]
 const LENGTH_NAMES := ["2 min", "3 min", "5 min", "10 min"]
@@ -21,7 +22,7 @@ const DIFFS := ["Easy", "Normal", "Hard", "Pro"]
 
 func _ready() -> void:
 	base("Practice" if practice else "Exhibition", "the opposition only fields a keeper" if practice else "", 760.0)
-	teams = Game.world_teams().duplicate()
+	teams = Game.exhibition_teams()
 	if Game.career:
 		teams.insert(0, Game.career.user())
 	away_i = mini(1, teams.size() - 1)
@@ -42,6 +43,7 @@ func _ready() -> void:
 	home_info = UiTheme.label("", 18, UiTheme.MUTED)
 	home_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	left.add_child(home_info)
+	left.add_child(UiTheme.button("View squad", func(): _show_squad(home_i), 180))
 	if not practice:
 		var right := VBoxContainer.new()
 		right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -52,6 +54,7 @@ func _ready() -> void:
 		away_info = UiTheme.label("", 18, UiTheme.MUTED)
 		away_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		right.add_child(away_info)
+		right.add_child(UiTheme.button("View squad", func(): _show_squad(away_i), 180))
 	content.add_child(Screen.section("Controllers"))
 	var devs := InputRouter.connected_devices()
 	for dev in devs:
@@ -72,10 +75,53 @@ func _ready() -> void:
 
 func _refresh() -> void:
 	var h: TeamData = teams[home_i]
-	home_info.text = "%s  %s  %s" % [UiTheme.stars_text(h.stars()), h.formation, "rating %.1f" % h.rating()]
+	home_info.text = "%s  %s  rating %.1f\n%s" % [UiTheme.stars_text(h.stars()), h.formation, h.rating(), _team_origin(h)]
 	if away_info:
 		var a: TeamData = teams[away_i]
-		away_info.text = "%s  %s  %s" % [UiTheme.stars_text(a.stars()), a.formation, "rating %.1f" % a.rating()]
+		away_info.text = "%s  %s  rating %.1f\n%s" % [UiTheme.stars_text(a.stars()), a.formation, a.rating(), _team_origin(a)]
+
+
+func _team_origin(team: TeamData) -> String:
+	if team.competition.is_empty():
+		return "OpenPitchbox clubs"
+	return team.competition + (" · " + team.country if not team.country.is_empty() else "")
+
+
+func _show_squad(index: int) -> void:
+	var team: TeamData = teams[index]
+	var lines: Array[String] = ["%s · %s" % [team.competition, team.country] if not team.competition.is_empty() else "OpenPitchbox squad", "", "STARTING XI"]
+	for i in team.players.size():
+		lines.append(_player_line(team.players[i] as PlayerData, team.role_of(i)))
+	if not team.reserves.is_empty():
+		lines.append("")
+		lines.append("RESERVES · not fielded in the current match engine")
+		for player in team.reserves:
+			lines.append(_player_line(player as PlayerData, "SUB"))
+	if roster_dialog == null:
+		roster_dialog = AcceptDialog.new()
+		roster_dialog.ok_button_text = "Close"
+		add_child(roster_dialog)
+	roster_dialog.title = team.name + " · Squad"
+	roster_dialog.dialog_text = "\n".join(lines)
+	roster_dialog.popup_centered(Vector2i(760, 540))
+
+
+func _player_line(player: PlayerData, role: String) -> String:
+	var details: Array[String] = []
+	if not player.source_role.is_empty():
+		details.append(player.source_role)
+	if player.age > 0:
+		details.append("age %d" % player.age)
+	if player.height_m > 0.0:
+		details.append("%.2f m" % player.height_m)
+	if player.weight_kg > 0.0:
+		details.append("%.0f kg" % player.weight_kg)
+	var stats := "SPD %d · SHT %d · PAS %d · TKL %d · KEP %d · STA %d%%" % [
+		player.stat("spd"), player.stat("sht"), player.stat("pas"), player.stat("tkl"),
+		player.stat("kep"), roundi(player.stamina * 100.0),
+	]
+	var suffix := " · " + " · ".join(details) if not details.is_empty() else ""
+	return "%02d  %s  %s%s  ·  %s" % [player.number, role, player.name, suffix, stats]
 
 
 func _start() -> void:

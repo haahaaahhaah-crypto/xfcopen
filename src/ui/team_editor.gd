@@ -42,6 +42,7 @@ func _ready() -> void:
 		_rebuild_preview(), 0))
 	left.add_child(Screen.cycler("Formation", TeamData.FORMATION_ORDER, maxi(0, TeamData.FORMATION_ORDER.find(team.formation)), func(i):
 		team.formation = TeamData.FORMATION_ORDER[i]
+		team.custom_slots.clear()
 		_rebuild_player_box(), 0))
 	player_box = VBoxContainer.new()
 	player_box.add_theme_constant_override("separation", 8)
@@ -83,7 +84,7 @@ func _ready() -> void:
 	floor_mi.mesh = pm
 	floor_mi.material_override = Looks.mat(Color("1f5a2c"), 0.95)
 	sv.add_child(floor_mi)
-	right.add_child(UiTheme.label("Slot order = positions: the first player is the keeper.", 16, UiTheme.MUTED))
+	right.add_child(UiTheme.label("Eleven starters: keeper, defenders, midfielders and forwards.", 16, UiTheme.MUTED))
 	_rebuild_player_box()
 	footer.add_child(UiTheme.primary(UiTheme.button("Done", back, 240)))
 	focus_first()
@@ -140,7 +141,7 @@ func _rebuild_player_box() -> void:
 	for ch in player_box.get_children():
 		ch.queue_free()
 	var names: Array = []
-	for i in 6:
+	for i in C.PLAYERS_PER_TEAM:
 		names.append("%s  %s" % [team.role_of(i), (team.players[i] as PlayerData).name])
 	player_box.add_child(Screen.cycler("Player", names, sel, func(i):
 		sel = i
@@ -189,13 +190,18 @@ func _rebuild_preview() -> void:
 		return
 	for ch in preview_root.get_children():
 		ch.queue_free()
-	for i in 6:
+	for i in C.PLAYERS_PER_TEAM:
 		var v := PlayerView.new()
 		preview_root.add_child(v)
 		var gk := Color("22c55e") if i == 0 else Color(0, 0, 0, 0)
 		v.build(team.color1, team.color2, team.players[i], gk)
-		var x := (i - 2.5) * 0.72
-		v.pose(Vector2(x, 0), PI * 0.5, C.ST_RUN, 0, 0.0, 0.0, 0.0)
+		var spot := Vector2.ZERO
+		if i == 0:
+			spot = Vector2(0.0, 1.45)
+		else:
+			var slot: Array = team.slots()[i - 1]
+			spot = Vector2(float(slot[2]) * 2.5, -float(slot[1]) * 2.0)
+		v.pose(spot, PI * 0.5, C.ST_RUN, 0, 0.0, 0.0, 0.0)
 		v.rotation.y = 0.0 if i != sel else 0.4
 		v.set_controller(0 if i == sel else -1)
 		v.tag.visible = false

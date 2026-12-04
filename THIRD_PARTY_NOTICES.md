@@ -1,0 +1,11 @@
+# Third-party notices
+
+## League-Soccer roster data
+
+The optional classic-club pack adapts team, competition, formation, and player-roster data from [`haahaaahhaah-crypto/League-Soccer`](https://github.com/haahaaahhaah-crypto/League-Soccer), source commit [`087414cde936c3e26ed0b8c244d9d85425ec5657`](https://github.com/haahaaahhaah-crypto/League-Soccer/tree/087414cde936c3e26ed0b8c244d9d85425ec5657). The source repository states that it is licensed under Apache License 2.0; a copy is included at [`assets/third_party/league_soccer/LICENSE-APACHE-2.0.txt`](assets/third_party/league_soccer/LICENSE-APACHE-2.0.txt).
+
+The adapted data is in [`assets/data/league_soccer_classic.json`](assets/data/league_soccer_classic.json). It includes eight clubs across four competitions and all 18 player records per club. The source database has no shirt-number field, so shirt numbers in this pack are assigned by roster order. Its 22 profile attributes are retained in the JSON and mapped to OpenPitchbox's five 1–20 gameplay attributes plus a normalized stamina value by [`tools/import_league_soccer.py`](tools/import_league_soccer.py). The GDScript match simulation also adapts distance- and workload-based fatigue: stamina controls how quickly top speed falls, with a 60% speed floor. Source formations, kit colours, player ages, roles, height, weight, and appearance indices are also adapted to the target game's data model.
+
+The Godot rules adapter in [`src/core/league_soccer_rules.gd`](src/core/league_soccer_rules.gd) also reimplements selected gameplay behavior from `src/onthepitch/gameplaytuning.hpp` and `src/onthepitch/setpiecerules.hpp`: the advantage recall window, the second-last-defender offside line, the restart exemptions, and the 20 cm tolerance. It is a GDScript adaptation, not a copy of the C++ engine or SDL/rendering code.
+
+No League-Soccer C++ source, logos, kit images, animations, audio, or other media are included. The existing OpenPitchbox character models, kit rendering, and stadium remain in use. Imported club, competition, and player names are included for identification; this project is not affiliated with or endorsed by those clubs, leagues, people, or the League-Soccer project. Apache-2.0 does not grant trademark rights; verify any additional permissions needed for your distribution.
