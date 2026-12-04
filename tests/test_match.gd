@@ -91,6 +91,34 @@ func test_pitch_texture_draws_goal_and_penalty_areas() -> void:
 	runner.check(img.get_pixel(box_front - 1, middle_z).a > 0.5, "penalty-area front line is painted")
 
 
+func test_pitch_uses_a_few_wide_stripes_and_grass_detail() -> void:
+	var arena := ArenaView.new()
+	arena._pitch()
+	var field := arena.get_child(0) as MeshInstance3D
+	var mat := field.material_override as ShaderMaterial
+	var detail := mat.get_shader_parameter("grass_detail") as Texture2D
+	runner.check(is_equal_approx(float(mat.get_shader_parameter("stripe_count")), 8.0), "the pitch uses eight broad mowing bands")
+	runner.check(detail != null and detail.get_width() >= 256, "the turf material samples a high-resolution grass texture")
+	runner.check(mat.shader.code.contains("grass_texture_scale"), "grass blades repeat at a close ground scale")
+	arena.free()
+
+
+func test_goal_net_has_damped_inertia_after_impact() -> void:
+	var arena := ArenaView.new()
+	var net := MeshInstance3D.new()
+	net.mesh = arena._net_mesh(1.0)
+	net.material_override = arena._net_shader_material()
+	arena.add_child(net)
+	arena.nets.append(net)
+	arena.net_hit(Vector3(C.HX + C.NET_TOP_DEPTH, 1.8, 0.0), 0.8)
+	var mat := net.material_override as ShaderMaterial
+	runner.check(float(mat.get_shader_parameter("hit_velocity")) > 0.0, "an impact applies an initial velocity to the net")
+	arena._process(0.1)
+	runner.check(float(mat.get_shader_parameter("hit_t")) > 0.0, "the net continues moving after impact")
+	runner.check(mat.shader.code.contains("sin(oscillation_speed * age)") and mat.shader.code.contains("exp(-damping * age)"), "the spring response oscillates and loses energy to damping")
+	arena.free()
+
+
 func test_ball_rolls_and_stops() -> void:
 	var b := SimBall.new()
 	b.reset(Vector2.ZERO)
